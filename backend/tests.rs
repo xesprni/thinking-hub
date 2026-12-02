@@ -274,6 +274,16 @@ async fn draft_publish_conflict_withdraw_and_delete() {
     let live = value(site.json(Method::GET, &public, Value::Null, None).await).await;
     assert_eq!(live["article"]["title"], "第一版");
     assert!(live.get("version").is_none());
+    let drafts = value(
+        site.json(Method::GET, "/api/admin/posts", Value::Null, auth)
+            .await,
+    )
+    .await;
+    assert_eq!(drafts.as_array().unwrap().len(), 1);
+    assert_eq!(drafts[0]["title"], "草稿第二版");
+    assert_eq!(drafts[0]["version"], 4);
+    assert_eq!(drafts[0]["published"], true);
+    assert_eq!(drafts[0]["hasChanges"], true);
     let listing = value(
         site.json(
             Method::GET,
@@ -330,6 +340,32 @@ async fn draft_publish_conflict_withdraw_and_delete() {
             .status(),
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn post_detail_preserves_stored_json_and_rejects_invalid_snapshots() {
+    let site = TestSite::new();
+    let db = rusqlite::Connection::open(site.dir.join("db")).unwrap();
+    let raw = r#"  {
+        "title": "带\"引号\"的旧手记",
+        "body": {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"第一行\n第二行"}]}]},
+        "extra": [null, true, 42]
+    }  "#;
+    db.execute(
+        "INSERT INTO posts(id,draft_summary,live_summary,draft,live,updated_at,published_at)
+         VALUES('legacy','{}','{}',?1,?1,20,10)",
+        [raw],
+    )
+    .unwrap();
+    let get = || site.json(Method::GET, "/api/posts/legacy", Value::Null, None);
+    let expected: Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        value(get().await).await,
+        json!({"id":"legacy","publishedAt":10,"featured":false,"minutes":1,"article":expected})
+    );
+    db.execute("UPDATE posts SET live='{' WHERE id='legacy'", [])
+        .unwrap();
+    assert_eq!(get().await.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@ use axum::{
     http::StatusCode,
 };
 use commands::{Action, Save};
-use queries::{Browse, View};
+use queries::{Browse, Detail, Page, View};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -16,31 +16,31 @@ use serde_json::Value;
 pub async fn public_list(
     State(s): State<AppState>,
     Query(input): Query<Browse>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Page>> {
     Ok(Json(s.db.run(move |c| queries::browse(c, input)).await?))
 }
-pub async fn admin_list(State(s): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn admin_list(State(s): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
     Ok(Json(s.db.run(|c| queries::drafts(c)).await?))
 }
 pub async fn public_post(
     State(s): State<AppState>,
     Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Detail>> {
     Ok(Json(
-        s.db.run(move |c| queries::detail(c, &id, View::Public))
+        s.db.run(move |c| queries::detail(c, id, View::Public))
             .await?,
     ))
 }
 pub async fn admin_post(
     State(s): State<AppState>,
     Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Detail>> {
     Ok(Json(
-        s.db.run(move |c| queries::detail(c, &id, View::Author))
+        s.db.run(move |c| queries::detail(c, id, View::Author))
             .await?,
     ))
 }
-pub async fn create_post(State(s): State<AppState>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create_post(State(s): State<AppState>) -> ApiResult<(StatusCode, Json<Detail>)> {
     Ok((StatusCode::CREATED, Json(s.db.run(commands::create).await?)))
 }
 pub async fn save_post(

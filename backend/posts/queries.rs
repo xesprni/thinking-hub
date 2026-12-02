@@ -1,26 +1,28 @@
 use crate::{ApiError, ApiResult, config::JOURNAL};
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, value::RawValue};
+
 #[derive(Clone, Copy)]
 pub enum View {
     Public,
     Author,
 }
+
 // 列表只读取写入时生成的摘要。带富文本的长文章不会增加首页、归档或搜索的响应体积。
 fn summary_row(row: &rusqlite::Row<'_>, view: View) -> rusqlite::Result<Value> {
-    let raw: String = row.get(1)?;
-    let mut data: Value = serde_json::from_str(&raw).map_err(|err| {
+    let raw = row.get_ref(1)?.as_str()?;
+    let mut data: Value = serde_json::from_str(raw).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(err))
     })?;
-    data["id"] = json!(row.get::<_, String>(0)?);
-    data["publishedAt"] = json!(row.get::<_, Option<i64>>(2)?);
-    data["featured"] = json!(row.get::<_, bool>(3)?);
+    data["id"] = row.get::<_, String>(0)?.into();
+    data["publishedAt"] = row.get::<_, Option<i64>>(2)?.into();
+    data["featured"] = row.get::<_, bool>(3)?.into();
     if matches!(view, View::Author) {
-        data["updatedAt"] = json!(row.get::<_, i64>(4)?);
-        data["version"] = json!(row.get::<_, i64>(5)?);
-        data["published"] = json!(row.get::<_, bool>(6)?);
-        data["hasChanges"] = json!(row.get::<_, bool>(7)?);
+        data["updatedAt"] = row.get::<_, i64>(4)?.into();
+        data["version"] = row.get::<_, i64>(5)?.into();
+        data["published"] = row.get::<_, bool>(6)?.into();
+        data["hasChanges"] = row.get::<_, bool>(7)?.into();
     }
     Ok(data)
 }
@@ -35,8 +37,16 @@ pub struct Browse {
     include_featured: Option<bool>,
 }
 
-pub fn browse(conn: &mut Connection, input: Browse) -> ApiResult<Value> {
-    let tx = conn.transaction()?;
+#[derive(Serialize)]
+pub struct Page {
+    posts: Vec<Value>,
+    total: i64,
+    page: i64,
+    pages: i64,
+    featured: Option<Value>,
+}
+
+pub fn browse(conn: &mut Connection, input: Browse) -> ApiResult<Page> {
     let limit = input
         .limit
         .unwrap_or(JOURNAL.limits.page_size)
@@ -55,52 +65,101 @@ pub fn browse(conn: &mut Connection, input: Browse) -> ApiResult<Value> {
         values.push(q.trim().to_owned().into());
     }
     let filter = conditions.join(" AND ");
-    let total: i64 = tx.query_row(
-        &format!("SELECT count(*) FROM posts WHERE {filter}"),
-        params_from_iter(&values),
-        |r| r.get(0),
-    )?;
+    let tx = conn.transaction()?;
+    let total: i64 = tx
+        .prepare_cached(&format!("SELECT count(*) FROM posts WHERE {filter}"))?
+        .query_row(params_from_iter(&values), |r| r.get(0))?;
     let pages = ((total + limit - 1) / limit).max(1);
     let page = input.page.unwrap_or(1).clamp(1, pages);
     let featured = if input.include_featured.unwrap_or(false) {
-        tx.query_row("SELECT id,live_summary,published_at,featured FROM posts WHERE live_summary IS NOT NULL ORDER BY featured DESC,published_at DESC LIMIT 1",
-            [], |r| summary_row(r,View::Public)).optional()?
+        tx.prepare_cached(
+            "SELECT id,live_summary,published_at,featured FROM posts
+             WHERE live_summary IS NOT NULL ORDER BY featured DESC,published_at DESC LIMIT 1",
+        )?
+        .query_row([], |r| summary_row(r, View::Public))
+        .optional()?
     } else {
         None
     };
     values.push(limit.into());
     values.push(((page - 1) * limit).into());
-    let mut stmt = tx.prepare(&format!("SELECT id,live_summary,published_at,featured FROM posts WHERE {filter} ORDER BY published_at DESC,id LIMIT ? OFFSET ?"))?;
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT id,live_summary,published_at,featured FROM posts
+         WHERE {filter} ORDER BY published_at DESC,id LIMIT ? OFFSET ?"
+    ))?;
     let posts = stmt
         .query_map(params_from_iter(&values), |r| summary_row(r, View::Public))?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({ "posts":posts, "total":total, "page":page, "pages":pages, "featured":featured }))
+    Ok(Page {
+        posts,
+        total,
+        page,
+        pages,
+        featured,
+    })
 }
 
-pub fn detail(conn: &Connection, id: &str, view: View) -> ApiResult<Value> {
-    let sql = if matches!(view, View::Author) {
-        "SELECT draft,published_at,minutes,updated_at,version,live IS NOT NULL,has_changes,featured FROM posts WHERE id=?1"
-    } else {
-        "SELECT live,published_at,minutes,0,0,1,0,featured FROM posts WHERE id=?1 AND live IS NOT NULL"
-    };
-    let (raw, mut data) = conn.query_row(sql, [id], |r| {
-        let mut data = json!({"id":id, "publishedAt": r.get::<_,Option<i64>>(1)?, "minutes":r.get::<_,i64>(2)?, "featured": r.get::<_,bool>(7)?});
-        if matches!(view, View::Author) {
-            data["updatedAt"] = json!(r.get::<_,i64>(3)?);
-            data["version"] = json!(r.get::<_,i64>(4)?);
-            data["published"] = json!(r.get::<_,bool>(5)?);
-            data["hasChanges"] = json!(r.get::<_,bool>(6)?);
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    id: String,
+    published_at: Option<i64>,
+    minutes: i64,
+    featured: bool,
+    article: Box<RawValue>,
+    #[serde(flatten)]
+    author: Option<AuthorMetadata>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthorMetadata {
+    updated_at: i64,
+    version: i64,
+    published: bool,
+    has_changes: bool,
+}
+
+pub fn detail(conn: &Connection, id: String, view: View) -> ApiResult<Detail> {
+    let sql = match view {
+        View::Public => {
+            "SELECT live,published_at,minutes,featured FROM posts WHERE id=?1 AND live IS NOT NULL"
         }
-        Ok((r.get::<_,String>(0)?, data))
-    }).optional()?.ok_or_else(ApiError::missing)?;
-    data["article"] = serde_json::from_str(&raw).map_err(ApiError::internal)?;
-    Ok(data)
+        View::Author => {
+            "SELECT draft,published_at,minutes,featured,updated_at,version,live IS NOT NULL,has_changes
+             FROM posts WHERE id=?1"
+        }
+    };
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query([&id])?;
+    let row = rows.next()?.ok_or_else(ApiError::missing)?;
+    let author = match view {
+        View::Public => None,
+        View::Author => Some(AuthorMetadata {
+            updated_at: row.get(4)?,
+            version: row.get(5)?,
+            published: row.get(6)?,
+            has_changes: row.get(7)?,
+        }),
+    };
+    Ok(Detail {
+        id,
+        published_at: row.get(1)?,
+        minutes: row.get(2)?,
+        featured: row.get(3)?,
+        // 校验快照的 JSON 后直接嵌入响应，避免为每个富文本节点分配内存。
+        article: RawValue::from_string(row.get(0)?).map_err(ApiError::internal)?,
+        author,
+    })
 }
 
-pub fn drafts(conn: &Connection) -> ApiResult<Value> {
-    let mut stmt = conn.prepare("SELECT id,draft_summary,published_at,featured,updated_at,version,live_summary IS NOT NULL,has_changes FROM posts ORDER BY updated_at DESC,id")?;
+pub fn drafts(conn: &Connection) -> ApiResult<Vec<Value>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id,draft_summary,published_at,featured,updated_at,version,live_summary IS NOT NULL,has_changes
+         FROM posts ORDER BY updated_at DESC,id",
+    )?;
     let rows = stmt
         .query_map([], |r| summary_row(r, View::Author))?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!(rows))
+    Ok(rows)
 }

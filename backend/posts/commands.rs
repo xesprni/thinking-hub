@@ -1,4 +1,4 @@
-use super::queries::{View, detail};
+use super::queries::{Detail, View, detail};
 use crate::{ApiError, ApiResult, categories, content::Article, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -16,7 +16,7 @@ pub enum Action {
     Feature,
     Delete,
 }
-pub fn create(c: &mut Connection) -> ApiResult<Value> {
+pub fn create(c: &mut Connection) -> ApiResult<Detail> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = Uuid::new_v4().to_string();
     let blank = Article::blank(categories::default_name(&tx)?);
@@ -25,7 +25,7 @@ pub fn create(c: &mut Connection) -> ApiResult<Value> {
         "INSERT INTO posts(id,draft,updated_at,draft_summary) VALUES(?1,?2,?3,?4)",
         params![id, raw, now_ms(), blank.summary(1).to_string()],
     )?;
-    let draft = detail(&tx, &id, View::Author)?;
+    let draft = detail(&tx, id, View::Author)?;
     tx.commit()?;
     Ok(draft)
 }
