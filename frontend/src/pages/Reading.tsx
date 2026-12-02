@@ -2,8 +2,8 @@ import { useState } from "react"
 import { Link, useParams } from "react-router"
 import { Archive, ChevronLeft, MapPin } from "lucide-react"
 import {
+  ArticleMeta,
   Category,
-  DateMeta,
   Failure,
   Loading,
   useTitle,
@@ -54,7 +54,11 @@ export function ReadingPage() {
         <Category value={article.category} />
         <h1>{article.title}</h1>
         {article.excerpt && <p>{article.excerpt}</p>}
-        <DateMeta date={data.publishedAt} minutes={data.minutes} />
+        <ArticleMeta
+          date={data.publishedAt}
+          minutes={data.minutes}
+          aiPercentage={article.aiPercentage}
+        />
       </header>
       <figure className="reader-cover">
         <img

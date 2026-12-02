@@ -130,12 +130,24 @@ export function PostCard({ post }: { post: Summary }) {
     </article>
   )
 }
-export function DateMeta({
+export function AiPercentage({ value }: { value?: number }) {
+  if (value == null) return null
+  return (
+    <label className="ai-percentage" title="由作者标注">
+      AI 占比
+      <meter min={0} max={100} value={value} aria-valuetext={`${value}%`} />
+      <span aria-hidden="true">{value}%</span>
+    </label>
+  )
+}
+export function ArticleMeta({
   date,
   minutes,
+  aiPercentage,
 }: {
   date: number | null
   minutes: number
+  aiPercentage?: number
 }) {
   return (
     <span className="meta-pair">
@@ -149,6 +161,7 @@ export function DateMeta({
         <Clock3 />
         {minutes} 分钟阅读
       </span>
+      <AiPercentage value={aiPercentage} />
     </span>
   )
 }

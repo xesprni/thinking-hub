@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog"
 import { Failure, Loading, useTitle } from "@/components/common"
 import { PreviewDialog } from "./PreviewDialog"
-import { EditorSettings } from "./EditorSettings"
+import { EditorSettings, type EditorFields } from "./EditorSettings"
 import { PasskeyLogin } from "@/pages/admin/PasskeyLogin"
 import {
   ApiError,
@@ -56,11 +56,12 @@ function EditorForm({
   initial: EditorDraft
   target: EditorTarget
 }) {
-  const [fields, setFields] = useState(() => ({
+  const [fields, setFields] = useState<EditorFields>(() => ({
     title: initial.article.title,
     excerpt: initial.article.excerpt,
     category: initial.article.category,
     cover: initial.article.cover,
+    aiPercentage: initial.article.aiPercentage,
   }))
   const fieldsRef = useRef(fields)
   const editorRef = useRef<Editor | null>(null)
@@ -113,10 +114,7 @@ function EditorForm({
   }, [editor])
   useTitle(target.about ? "编辑关于页" : initial.article.title || "新建文章")
   const blocker = useBlocker(() => uploading || save.isDirty())
-  function change<K extends keyof typeof fields>(
-    name: K,
-    value: (typeof fields)[K],
-  ) {
+  function change<K extends keyof EditorFields>(name: K, value: EditorFields[K]) {
     const next = { ...fieldsRef.current, [name]: value }
     fieldsRef.current = next
     setFields(next)

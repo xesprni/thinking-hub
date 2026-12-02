@@ -382,6 +382,28 @@
   font-variant-numeric: tabular-nums;
   color: var(--subtle);
 }
+.ai-setting label,
+.ai-setting-range {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--control-height-sm);
+}
+.ai-setting label,
+.ai-setting input {
+  cursor: pointer;
+  accent-color: var(--pine);
+}
+.ai-setting-range input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-height-sm);
+}
+.ai-setting-range span {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .field select {
   width: 100%;
   min-height: var(--control-height);

@@ -409,6 +409,63 @@ async fn draft_publish_conflict_withdraw_and_delete() {
 }
 
 #[tokio::test]
+async fn article_ai_percentage_is_optional_and_published_with_the_article() {
+    let site = TestSite::new();
+    let cookie = site.cookie().await;
+    let auth = Some(cookie.as_str());
+    let create = || site.json(Method::POST, "/api/admin/posts", Value::Null, auth);
+    let post = value(create().await).await;
+    let id = post["id"].as_str().unwrap();
+    let admin = format!("/api/admin/posts/{id}");
+    let public = format!("/api/posts/{id}");
+    let read = || site.json(Method::GET, &public, Value::Null, None);
+    let save = |version: i64, publish: bool, article: &Value| {
+        site.json(
+            Method::PUT,
+            &admin,
+            json!({"version":version, "publish":publish, "article":article}),
+            auth,
+        )
+    };
+
+    let mut article = post["article"].clone();
+    assert!(article.get("aiPercentage").is_none());
+    article["title"] = json!("写作手记");
+    article["body"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"正文"}]}]});
+    for invalid in [json!(-1), json!(101), json!(12.5), json!("50")] {
+        article["aiPercentage"] = invalid;
+        assert_eq!(
+            save(1, false, &article).await.status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    article["aiPercentage"] = json!(0);
+    value(save(1, true, &article).await).await;
+    article["aiPercentage"] = json!(100);
+    let receipt = value(save(2, false, &article).await).await;
+    assert_eq!(receipt["hasChanges"], true);
+    let draft = value(site.json(Method::GET, &admin, Value::Null, auth).await).await;
+    assert_eq!(draft["article"]["aiPercentage"], 100);
+    assert_eq!(value(read().await).await["article"]["aiPercentage"], 0);
+
+    value(save(3, true, &article).await).await;
+    assert_eq!(value(read().await).await["article"]["aiPercentage"], 100);
+    assert!(
+        value(create().await).await["article"]
+            .get("aiPercentage")
+            .is_none()
+    );
+    article.as_object_mut().unwrap().remove("aiPercentage");
+    value(save(4, true, &article).await).await;
+    assert!(
+        value(read().await).await["article"]
+            .get("aiPercentage")
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn post_detail_preserves_stored_json_and_rejects_invalid_snapshots() {
     let site = TestSite::new();
     let db = rusqlite::Connection::open(site.dir.join("db")).unwrap();

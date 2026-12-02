@@ -8,9 +8,12 @@ export type PageContent = {
   cover: string
   body: JSONContent
 }
-export type Article = PageContent & { category: string }
-export type EditableContent = PageContent & { category?: string }
-export type Summary = Omit<Article, "body"> & {
+export type EditableContent = PageContent & {
+  category?: string
+  aiPercentage?: number
+}
+export type Article = EditableContent & { category: string }
+export type Summary = Omit<Article, "body" | "aiPercentage"> & {
   id: string
   publishedAt: number | null
   minutes: number

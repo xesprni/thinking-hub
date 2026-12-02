@@ -6,7 +6,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Category } from "@/components/common"
+import { AiPercentage, Category } from "@/components/common"
 import { RichBody } from "@/components/RichBody"
 
 export function PreviewDialog({
@@ -36,6 +36,7 @@ export function PreviewDialog({
               <Category value={preview.category} />
               <h1>{preview.title || "无标题草稿"}</h1>
               <p className="preview-excerpt">{preview.excerpt}</p>
+              <AiPercentage value={preview.aiPercentage} />
               <img
                 className="preview-cover"
                 src={preview.cover}

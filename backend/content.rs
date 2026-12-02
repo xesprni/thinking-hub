@@ -8,13 +8,15 @@ use url::Url;
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Article {
     pub title: String,
     pub excerpt: String,
     pub category: String,
     pub cover: String,
     pub body: Node,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_percentage: Option<u8>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -199,6 +201,7 @@ impl Article {
             cover: JOURNAL.defaults.cover.clone(),
             body: serde_json::from_value(json!({"type":"doc","content":[{"type":"paragraph"}]}))
                 .unwrap(),
+            ai_percentage: None,
         }
     }
 
@@ -207,6 +210,9 @@ impl Article {
     }
 
     pub fn validate(&mut self, publish: bool) -> ApiResult<i64> {
+        if self.ai_percentage.is_some_and(|value| value > 100) {
+            return Err(ApiError::bad("AI 占比必须是 0 到 100 之间的整数。"));
+        }
         validate_document(
             &mut self.title,
             &mut self.excerpt,

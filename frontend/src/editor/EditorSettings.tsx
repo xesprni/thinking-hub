@@ -19,13 +19,13 @@ import { errorMessage, uploadPhoto, type EditableContent } from "@/lib/api"
 import { covers, limits, photoInfo, view } from "@/lib/site"
 import { useCategories } from "@/lib/categories"
 
-type Fields = Omit<EditableContent, "body">
+export type EditorFields = Omit<EditableContent, "body">
 export function EditorSettings({
   fields,
   change,
 }: {
-  fields: Fields
-  change: (name: keyof Fields, value: string) => void
+  fields: EditorFields
+  change: <K extends keyof EditorFields>(name: K, value: EditorFields[K]) => void
 }) {
   const [coverOpen, setCoverOpen] = useState(false)
   const isPage = fields.category === undefined
@@ -120,6 +120,40 @@ export function EditorSettings({
                 }
               />
             </div>
+            {!isPage && (
+              <div className="field ai-setting">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={fields.aiPercentage != null}
+                    onChange={(e) =>
+                      change(
+                        "aiPercentage",
+                        e.currentTarget.checked ? 0 : undefined,
+                      )
+                    }
+                  />
+                  显示 AI 占比
+                </label>
+                {fields.aiPercentage != null && (
+                  <div className="ai-setting-range">
+                    <input
+                      type="range"
+                      aria-label="AI 占比"
+                      aria-valuetext={`${fields.aiPercentage}%`}
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={fields.aiPercentage}
+                      onChange={(e) =>
+                        change("aiPercentage", e.currentTarget.valueAsNumber)
+                      }
+                    />
+                    <span aria-hidden="true">{fields.aiPercentage}%</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="field">
               封面图片
               <DialogTrigger asChild>
