@@ -1,0 +1,86 @@
+@font-face {
+  font-family: "Journal Serif";
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/journal-serif.woff2") format("woff2");
+}
+/* 语义色供阅读页、表单和 shadcn/ui 共用；切换外观只替换令牌。 */
+:root {
+  color-scheme: light;
+  --paper: #f8f8f3;
+  --surface: #fffefa;
+  --hero: #f1f3ea;
+  --ink: #26352e;
+  --muted: #59665c;
+  --subtle: #637065;
+  --pine: #345840;
+  --on-pine: #fffef7;
+  --wash: #e7ecdf;
+  --line: #d7ddcf;
+  --line-strong: #bec8b8;
+  --rust: #a04e31;
+  --seal: #b55e3f;
+  --danger: #a53632;
+  --focus: #427b52;
+  --tag-forest: #385f42;
+  --tag-forest-bg: #e3ebdc;
+  --tag-slate: #455c68;
+  --tag-slate-bg: #e4ebeb;
+  --tag-ochre: #805c2d;
+  --tag-ochre-bg: #f1e8d7;
+  --frame: #fffef7;
+  --frame-ink: #536050;
+  --frame-edge: #d9ddcd;
+  --tape: rgba(215, 203, 163, 0.79);
+  --shadow: 0 8px 23px rgb(42 58 37 / 10%);
+  --serif:
+    "Journal Serif", "Songti SC", "Noto Serif CJK SC", "Noto Serif SC",
+    "Source Han Serif SC", "STSong", SimSun, serif;
+  --sans:
+    "Instrument Sans", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --wrap: 1180px;
+  --gutter: clamp(1.25rem, 5.3vw, 5.4rem);
+  --radius-sm: 0.4375rem;
+  --radius-control: 0.625rem;
+  --radius: 0.875rem;
+  --radius-panel: 1.125rem;
+  --control-height: 2.125rem;
+  --control-height-sm: 1.875rem;
+}
+@media (pointer: coarse) {
+  :root {
+    --control-height: 2.5rem;
+    --control-height-sm: 2.25rem;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #000000;
+  --surface: #101010;
+  --hero: #080808;
+  --ink: #f2f2f2;
+  --muted: #c8c8c8;
+  --subtle: #b6b6b6;
+  --pine: #e7e7e7;
+  --on-pine: var(--paper);
+  --wash: #242424;
+  --line: #303030;
+  --line-strong: #666666;
+  --rust: #e9aa8c;
+  --seal: #df9570;
+  --danger: #df5253;
+  --focus: #d4d4d4;
+  --tag-forest: #c3dfbb;
+  --tag-forest-bg: var(--wash);
+  --tag-slate: #c2d8e5;
+  --tag-slate-bg: var(--wash);
+  --tag-ochre: #ebcd9e;
+  --tag-ochre-bg: var(--wash);
+  --frame: #1a1a1a;
+  --frame-ink: var(--muted);
+  --frame-edge: #454545;
+  --tape: rgb(128 128 128 / 85%);
+  --shadow: 0 9px 26px rgb(0 0 0 / 22%);
+}

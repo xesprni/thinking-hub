@@ -1,0 +1,894 @@
+use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::{Method, Request, header},
+    response::Response,
+};
+use serde_json::Value;
+use tower::ServiceExt;
+use uuid::Uuid;
+use webauthn_authenticator_rs::{prelude::*, softpasskey::SoftPasskey};
+
+const SETUP_OPTIONS: &str = "/api/admin/passkey/setup/options";
+const SETUP_VERIFY: &str = "/api/admin/passkey/setup/verify";
+const LOGIN_OPTIONS: &str = "/api/admin/passkey/login/options";
+const LOGIN_VERIFY: &str = "/api/admin/passkey/login/verify";
+const STATUS: &str = "/api/admin/session";
+
+const TEST_ORIGIN: &str = "https://journal.test";
+
+struct TestSite {
+    dir: PathBuf,
+    ticket: String,
+    router: axum::Router,
+}
+impl TestSite {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("shanwai-test-{}", Uuid::new_v4()));
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let access = auth::SetupAccess::prepare(&dir, TEST_ORIGIN).unwrap();
+        let link = std::fs::read_to_string(dir.join(paths::SETUP_LINK)).unwrap();
+        let url = url::Url::parse(link.trim()).unwrap();
+        let ticket = url.fragment().unwrap().to_owned();
+        let router = Self::router_at(&dir, Some(access));
+        Self {
+            dir,
+            ticket,
+            router,
+        }
+    }
+    fn router_at(dir: &Path, bootstrap: Option<auth::SetupAccess>) -> axum::Router {
+        let media = dir.join("media");
+        let app = AppState {
+            db: storage::Db::init(dir.join("db")).unwrap(),
+            auth: Arc::new(auth::Auth::new(TEST_ORIGIN, bootstrap).unwrap()),
+            secure: true,
+            origin: Arc::new(TEST_ORIGIN.to_owned()),
+            media,
+            image_slots: Arc::new(Semaphore::new(1)),
+        };
+        // 使用隔离的模板和数据库，测试无需预先构建前端，也不会触碰用户草稿。
+        std::fs::write(
+            dir.join("index.html"),
+            "<meta name='journal-style-nonce' content='__JOURNAL_NONCE__'>",
+        )
+        .unwrap();
+        http::app(app, dir)
+    }
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        origin: Option<&str>,
+        cookie: Option<&str>,
+    ) -> Response {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(value) = origin {
+            req = req.header(header::ORIGIN, value)
+        }
+        if let Some(value) = cookie {
+            req = req.header(header::COOKIE, value)
+        }
+        let request = req
+            .extension(ConnectInfo::<SocketAddr>("127.0.0.1:6543".parse().unwrap()))
+            .body(body)
+            .unwrap();
+        self.router.clone().oneshot(request).await.unwrap()
+    }
+    async fn json(
+        &self,
+        method: Method,
+        path: &str,
+        value: Value,
+        cookie: Option<&str>,
+    ) -> Response {
+        self.send(
+            method,
+            path,
+            Body::from(value.to_string()),
+            Some(TEST_ORIGIN),
+            cookie,
+        )
+        .await
+    }
+    async fn registration(&self, device: &mut SoftPasskey) -> (String, Value) {
+        let res = self
+            .json(
+                Method::POST,
+                SETUP_OPTIONS,
+                json!({"ticket":self.ticket}),
+                None,
+            )
+            .await;
+        let flow = cookie_from(&res, "__Host-shanwai-flow");
+        let options = serde_json::from_value(value(res).await).unwrap();
+        let reply = device
+            .do_registration(TEST_ORIGIN.parse().unwrap(), options)
+            .unwrap();
+        (flow, serde_json::to_value(reply).unwrap())
+    }
+    async fn assertion(&self, device: &mut SoftPasskey) -> (String, Value) {
+        let res = self
+            .json(Method::POST, LOGIN_OPTIONS, Value::Null, None)
+            .await;
+        let flow = cookie_from(&res, "__Host-shanwai-flow");
+        let options = serde_json::from_value(value(res).await).unwrap();
+        let reply = device
+            .do_authentication(TEST_ORIGIN.parse().unwrap(), options)
+            .unwrap();
+        (flow, serde_json::to_value(reply).unwrap())
+    }
+    async fn cookie(&self) -> String {
+        // 软件认证器仅用于临时测试站，按正式路由创建公钥并对每个挑战签名。
+        let mut device = SoftPasskey::new(true);
+        let (flow, registration) = self.registration(&mut device).await;
+        assert_eq!(
+            self.json(Method::POST, SETUP_VERIFY, registration, Some(&flow))
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        let (flow, assertion) = self.assertion(&mut device).await;
+        let res = self
+            .json(Method::POST, LOGIN_VERIFY, assertion, Some(&flow))
+            .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        cookie_from(&res, "__Host-shanwai")
+    }
+}
+impl Drop for TestSite {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+fn cookie_from(response: &Response, name: &str) -> String {
+    let prefix = format!("{name}=");
+    let header = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&prefix))
+        .expect("expected cookie");
+    for expected in ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(header.contains(expected));
+    }
+    header.split(';').next().unwrap().to_owned()
+}
+
+async fn value(res: Response) -> Value {
+    assert!(
+        res.status().is_success(),
+        "unexpected status {}",
+        res.status()
+    );
+    serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn author_session_origin_and_logout() {
+    let site = TestSite::new();
+    let res = site
+        .json(Method::GET, "/api/admin/posts", Value::Null, None)
+        .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    let cookie = site.cookie().await;
+    let res = site
+        .send(
+            Method::POST,
+            "/api/admin/posts",
+            Body::empty(),
+            None,
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    site.json(
+        Method::DELETE,
+        "/api/admin/session",
+        Value::Null,
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(
+        site.json(Method::GET, "/api/admin/posts", Value::Null, Some(&cookie))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn public_enrollment_requires_the_operator_link_and_limits_attempts() {
+    let site = TestSite::new();
+    for _ in 0..config::security::MAX_ATTEMPTS {
+        assert_eq!(
+            site.json(Method::POST, SETUP_OPTIONS, json!({}), None)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        site.json(Method::POST, SETUP_OPTIONS, json!({}), None)
+            .await
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn draft_publish_conflict_withdraw_and_delete() {
+    let site = TestSite::new();
+    let cookie = site.cookie().await;
+    let auth = Some(cookie.as_str());
+    let first = value(
+        site.json(Method::POST, "/api/admin/posts", Value::Null, auth)
+            .await,
+    )
+    .await;
+    let id = first["id"].as_str().unwrap();
+    let admin = format!("/api/admin/posts/{id}");
+    let public = format!("/api/posts/{id}");
+    let mut article = first["article"].clone();
+    article["title"] = json!("第一版");
+    article["body"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"第一段"}]}]});
+    let save = |v: i64, p: bool, a: &Value| json!({"version":v,"publish":p,"article":a});
+    let receipt = value(
+        site.json(Method::PUT, &admin, save(1, false, &article), auth)
+            .await,
+    )
+    .await;
+    assert_eq!(receipt["version"], 2);
+    assert!(receipt.get("article").is_none());
+    assert_eq!(
+        site.json(Method::GET, &public, Value::Null, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    value(
+        site.json(Method::PUT, &admin, save(2, true, &article), auth)
+            .await,
+    )
+    .await;
+    article["title"] = json!("草稿第二版");
+    value(
+        site.json(Method::PUT, &admin, save(3, false, &article), auth)
+            .await,
+    )
+    .await;
+    assert_eq!(
+        site.json(Method::PUT, &admin, save(3, true, &article), auth)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let live = value(site.json(Method::GET, &public, Value::Null, None).await).await;
+    assert_eq!(live["article"]["title"], "第一版");
+    assert!(live.get("version").is_none());
+    let listing = value(
+        site.json(
+            Method::GET,
+            "/api/posts?includeFeatured=true&limit=1&q=%E7%AC%AC",
+            Value::Null,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listing["total"], 1);
+    assert_eq!(listing["featured"]["id"], id);
+    assert!(listing["posts"][0].get("body").is_none());
+    assert_eq!(
+        site.json(
+            Method::POST,
+            &format!("{admin}/feature"),
+            json!({"version":4}),
+            auth
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        site.json(
+            Method::POST,
+            &format!("{admin}/unpublish"),
+            json!({"version":4}),
+            auth
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        site.json(Method::GET, &public, Value::Null, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let draft = value(site.json(Method::GET, &admin, Value::Null, auth).await).await;
+    assert_eq!(draft["article"]["title"], "草稿第二版");
+    assert_eq!(draft["featured"], false);
+    assert_eq!(
+        site.json(Method::DELETE, &admin, json!({"version":5}), auth)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        site.json(Method::GET, &admin, Value::Null, auth)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn uploads_store_only_decoded_photos() {
+    let site = TestSite::new();
+    let cookie = site.cookie().await;
+    let endpoint = "/api/admin/media";
+    let raw = include_bytes!("../frontend/public/images/coffee.webp").as_slice();
+    assert_eq!(
+        site.send(
+            Method::POST,
+            endpoint,
+            Body::from(raw),
+            Some(TEST_ORIGIN),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let data = value(
+        site.send(
+            Method::POST,
+            endpoint,
+            Body::from(raw),
+            Some(TEST_ORIGIN),
+            Some(&cookie),
+        )
+        .await,
+    )
+    .await;
+    let src = data["src"].as_str().unwrap();
+    assert!(content::local_image(src));
+    let stored = std::fs::read(site.dir.join(src.trim_start_matches('/'))).unwrap();
+    assert_eq!(
+        image::guess_format(&stored).unwrap(),
+        image::ImageFormat::Jpeg
+    );
+    assert_eq!(
+        site.send(
+            Method::POST,
+            endpoint,
+            Body::from("plain text"),
+            Some(TEST_ORIGIN),
+            Some(&cookie)
+        )
+        .await
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[test]
+fn structured_content_keeps_only_supported_formatting() {
+    let mut article = content::Article::blank(JOURNAL.defaults.category.clone());
+    article.title = "手记".into();
+    article.body=serde_json::from_value(json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"文档","marks":[{"type":"link","attrs":{"href":"https://example.org/","title":"旧格式属性"}}]}]}]})).unwrap();
+    assert!(article.validate(true).is_ok());
+    assert_eq!(article.body.content[0].content[0].marks[0].attrs.len(), 1);
+    article.body.content[0].content[0].marks[0]
+        .attrs
+        .insert("href".into(), json!("relative-link"));
+    assert!(article.validate(true).is_err());
+    let mut empty = content::Article::blank(JOURNAL.defaults.category.clone());
+    assert!(empty.validate(false).is_ok());
+    assert!(empty.validate(true).is_err());
+}
+
+#[tokio::test]
+async fn reader_shell_nonce_is_unique_and_matches_policy() {
+    let site = TestSite::new();
+    let fetch = || site.json(Method::GET, "/", Value::Null, None);
+    let first = fetch().await;
+    let policy = first.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let nonce = policy
+        .split("'nonce-")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
+    let html =
+        String::from_utf8(to_bytes(first.into_body(), 1024).await.unwrap().to_vec()).unwrap();
+    assert!(html.contains(nonce));
+    assert!(policy.contains("script-src 'self'"));
+    assert_ne!(fetch().await.headers()["content-security-policy"], policy);
+}
+
+#[tokio::test]
+async fn only_one_owner_can_enroll_and_login_survives_restart() {
+    let mut site = TestSite::new();
+    let status = value(site.json(Method::GET, STATUS, Value::Null, None).await).await;
+    assert_eq!(status["setupRequired"], true);
+    assert_eq!(
+        site.json(Method::POST, STATUS, json!({"key":site.ticket}), None)
+            .await
+            .status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        site.json(Method::POST, LOGIN_OPTIONS, Value::Null, None)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let mut first = SoftPasskey::new(true);
+    let mut second = SoftPasskey::new(true);
+    let (a, reg_a) = site.registration(&mut first).await;
+    let (b, reg_b) = site.registration(&mut second).await;
+    assert_eq!(
+        site.json(Method::POST, SETUP_VERIFY, reg_a.clone(), None)
+            .await
+            .status(),
+        StatusCode::GONE
+    );
+    let (left, right) = tokio::join!(
+        site.json(Method::POST, SETUP_VERIFY, reg_a, Some(&a)),
+        site.json(Method::POST, SETUP_VERIFY, reg_b, Some(&b))
+    );
+    let device = if left.status() == StatusCode::NO_CONTENT {
+        assert_eq!(right.status(), StatusCode::CONFLICT);
+        &mut first
+    } else {
+        assert_eq!(left.status(), StatusCode::CONFLICT);
+        assert_eq!(right.status(), StatusCode::NO_CONTENT);
+        &mut second
+    };
+    assert_eq!(
+        site.json(Method::GET, "/api/admin/posts", Value::Null, Some(&a))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    site.router = TestSite::router_at(&site.dir, None);
+    let status = value(site.json(Method::GET, STATUS, Value::Null, None).await).await;
+    assert_eq!(status["setupRequired"], false);
+    assert_eq!(status["authenticated"], false);
+    assert_eq!(
+        site.json(
+            Method::POST,
+            SETUP_OPTIONS,
+            json!({"ticket":site.ticket}),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let (flow, assertion) = site.assertion(device).await;
+    let res = site
+        .json(Method::POST, LOGIN_VERIFY, assertion.clone(), Some(&flow))
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let session = cookie_from(&res, "__Host-shanwai");
+    assert_eq!(
+        site.json(Method::GET, "/api/admin/posts", Value::Null, Some(&session))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        site.json(Method::POST, LOGIN_VERIFY, assertion, Some(&flow))
+            .await
+            .status(),
+        StatusCode::GONE
+    );
+}
+
+#[tokio::test]
+async fn authentication_is_bound_to_the_browser_challenge() {
+    let site = TestSite::new();
+    let mut device = SoftPasskey::new(true);
+    let (flow, registration) = site.registration(&mut device).await;
+    assert_eq!(
+        site.json(Method::POST, SETUP_VERIFY, registration, Some(&flow))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let (first_flow, first_reply) = site.assertion(&mut device).await;
+    let (second_flow, _) = site.assertion(&mut device).await;
+    assert_eq!(
+        site.json(
+            Method::POST,
+            LOGIN_VERIFY,
+            first_reply.clone(),
+            Some(&second_flow)
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        site.json(Method::POST, LOGIN_VERIFY, first_reply, Some(&first_flow))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn version_one_migration_preserves_posts_and_drafts() {
+    let site = TestSite::new();
+    let path = site.dir.join("db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("DROP TABLE author_passkey; DROP TABLE about_page; DROP TABLE categories; PRAGMA user_version=1;
+        INSERT INTO posts(id,draft_summary,updated_at,draft) VALUES('existing-draft','{}',42,'saved content');").unwrap();
+    drop(conn);
+    let migrated = storage::Db::init(path).unwrap();
+    assert!(!auth::is_initialized(&migrated).await.unwrap());
+    migrated
+        .run(|c| {
+            let (count, text): (i64, String) =
+                c.query_row("SELECT count(*),max(draft) FROM posts", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+            assert_eq!((count, text), (1, "saved content".to_string()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn upgrade_preserves_custom_content_with_legacy_names() {
+    let site = TestSite::new();
+    let path = site.dir.join("db");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("DROP TABLE categories; PRAGMA user_version=3;
+        UPDATE about_page SET live=json_set(live,'$.title','关于山外手记'),
+            draft=json_set(draft,'$.title','作者介绍'),version=2;
+        INSERT INTO posts(id,draft,live,draft_summary,live_summary,updated_at,published_at)
+        VALUES('morning-coffee','custom text','custom text','{\"category\":\"旧分类\"}','{\"category\":\"旧分类\"}',123,123);").unwrap();
+    let custom_draft: String = c
+        .query_row("SELECT draft FROM about_page", [], |r| r.get(0))
+        .unwrap();
+    drop(c);
+    drop(storage::Db::init(path.clone()).unwrap());
+    let db = storage::Db::init(path).unwrap();
+    db.run(move |c| {
+        let (title, draft, version): (String, String, i64) = c.query_row(
+            "SELECT json_extract(live,'$.title'),draft,version FROM about_page",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(title, format!("关于 {}", JOURNAL.site.title));
+        assert_eq!(draft, custom_draft);
+        assert_eq!(version, 3);
+        let text: String = c.query_row(
+            "SELECT draft FROM posts WHERE id='morning-coffee'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(text, "custom text");
+        categories::check_assignment(c, "旧分类")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn photo_bookmarks_and_missing_pages_have_the_right_http_status() {
+    let site = TestSite::new();
+    let get = |path| site.json(Method::GET, path, Value::Null, None);
+    let redirect = get("/images/credits.txt").await;
+    assert_eq!(redirect.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(redirect.headers()[header::LOCATION], "/about#photo-credits");
+    for path in ["/old-bookmark", "/posts/into-the-mountains"] {
+        let missing = get(path).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(
+            missing.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+    }
+    assert_eq!(
+        get("/images/missing.webp").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(get("/admin/categories").await.status(), StatusCode::OK);
+    let empty = value(get("/api/posts?includeFeatured=true").await).await;
+    assert_eq!(empty["posts"], json!([]));
+    assert!(empty["featured"].is_null());
+}
+
+#[tokio::test]
+async fn managing_categories_keeps_draft_and_published_snapshots_separate() {
+    const CATEGORIES: &str = "/api/admin/categories";
+    let mut site = TestSite::new();
+    assert_eq!(
+        site.json(Method::POST, CATEGORIES, json!({"name":"Birds"}), None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let cookie = site.cookie().await;
+    let auth = Some(cookie.as_str());
+    assert_eq!(
+        site.json(Method::POST, CATEGORIES, json!({"name":" Birds "}), auth)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        site.json(Method::POST, CATEGORIES, json!({"name":"birds"}), auth)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let topics = value(
+        site.json(Method::GET, "/api/categories", Value::Null, None)
+            .await,
+    )
+    .await;
+    let topic = topics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Birds")
+        .unwrap();
+    assert!(topic.get("postCount").is_none());
+    let endpoint = format!("{CATEGORIES}/{}", topic["id"]);
+
+    let first = value(
+        site.json(Method::POST, "/api/admin/posts", Value::Null, auth)
+            .await,
+    )
+    .await;
+    let id = first["id"].as_str().unwrap();
+    let admin = format!("/api/admin/posts/{id}");
+    let public = format!("/api/posts/{id}");
+    let mut article = first["article"].clone();
+    article["category"] = json!("Birds");
+    article["title"] = json!("公开标题");
+    article["body"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"手记正文"}]}]});
+    let save =
+        |version, publish, doc: &Value| json!({"version":version,"publish":publish,"article":doc});
+    value(
+        site.json(Method::PUT, &admin, save(1, true, &article), auth)
+            .await,
+    )
+    .await;
+    article["category"] = json!(JOURNAL.defaults.category);
+    value(
+        site.json(Method::PUT, &admin, save(2, false, &article), auth)
+            .await,
+    )
+    .await;
+    let admin_topics = value(site.json(Method::GET, CATEGORIES, Value::Null, auth).await).await;
+    for name in ["Birds", JOURNAL.defaults.category.as_str()] {
+        let item = admin_topics
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        assert_eq!(item["postCount"], 1);
+    }
+    let rename = json!({"expectedName":"Birds","name":"Nature"});
+    assert_eq!(
+        site.json(Method::PUT, &endpoint, rename.clone(), auth)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        site.json(Method::PUT, &endpoint, rename, auth)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        site.json(Method::PUT, &admin, save(3, false, &article), auth)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let draft = value(site.json(Method::GET, &admin, Value::Null, auth).await).await;
+    assert_eq!(draft["article"], article);
+    assert_eq!(draft["hasChanges"], true);
+    let listing = value(
+        site.json(
+            Method::GET,
+            "/api/posts?category=Nature&q=Nature",
+            Value::Null,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listing["total"], 1);
+    assert_eq!(listing["posts"][0]["category"], "Nature");
+    let remove = json!({"expectedName":"Nature"});
+    assert_eq!(
+        site.json(Method::DELETE, &endpoint, remove, auth)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let move_to_draft = json!({"expectedName":"Nature","replacement":JOURNAL.defaults.category});
+    assert_eq!(
+        site.json(Method::DELETE, &endpoint, move_to_draft, auth)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let merged = value(site.json(Method::GET, &admin, Value::Null, auth).await).await;
+    assert_eq!(merged["hasChanges"], false);
+    assert_eq!(merged["article"], article);
+    site.router = TestSite::router_at(&site.dir, None);
+    let published = value(site.json(Method::GET, &public, Value::Null, None).await).await;
+    assert_eq!(published["article"], article);
+    let remaining = value(
+        site.json(Method::GET, "/api/categories", Value::Null, None)
+            .await,
+    )
+    .await;
+    assert!(
+        remaining
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["name"] != "Nature" && t["name"] != "Birds")
+    );
+}
+
+#[tokio::test]
+async fn authors_can_remove_all_named_categories_and_still_write() {
+    let site = TestSite::new();
+    let cookie = site.cookie().await;
+    let auth = Some(cookie.as_str());
+    let topics = value(
+        site.json(Method::GET, "/api/admin/categories", Value::Null, auth)
+            .await,
+    )
+    .await;
+    for topic in topics.as_array().unwrap() {
+        let url = format!("/api/admin/categories/{}", topic["id"]);
+        assert_eq!(
+            site.json(
+                Method::DELETE,
+                &url,
+                json!({"expectedName":topic["name"]}),
+                auth
+            )
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+    let draft = value(
+        site.json(Method::POST, "/api/admin/posts", Value::Null, auth)
+            .await,
+    )
+    .await;
+    assert_eq!(draft["article"]["category"], JOURNAL.defaults.uncategorized);
+    let categories = value(
+        site.json(Method::GET, "/api/categories", Value::Null, None)
+            .await,
+    )
+    .await;
+    assert_eq!(categories.as_array().unwrap().len(), 1);
+    assert_eq!(categories[0]["name"], JOURNAL.defaults.uncategorized);
+}
+
+#[test]
+fn direct_local_setup_checks_peer_host_and_proxy_headers() {
+    use axum::http::{HeaderMap, HeaderValue};
+    let dir = std::env::temp_dir();
+    let access = auth::SetupAccess::prepare(&dir, "http://localhost:3112").unwrap();
+    let local = [127, 0, 0, 1].into();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::HOST, HeaderValue::from_static("localhost:3112"));
+    assert!(access.authorize(local, &headers, None).is_ok());
+    assert!(
+        access
+            .authorize([192, 0, 2, 1].into(), &headers, None)
+            .is_err()
+    );
+    headers.insert("forwarded", HeaderValue::from_static("for=192.0.2.1"));
+    assert!(access.authorize(local, &headers, None).is_err());
+    headers.remove("forwarded");
+    headers.insert(header::HOST, HeaderValue::from_static("journal.test"));
+    assert!(access.authorize(local, &headers, None).is_err());
+}
+
+#[tokio::test]
+async fn about_drafts_are_private_and_publication_is_versioned() {
+    let mut site = TestSite::new();
+    let public = "/api/about";
+    let author = "/api/admin/about";
+    let original = value(site.json(Method::GET, public, Value::Null, None).await).await;
+    assert_eq!(original["title"], format!("关于 {}", JOURNAL.site.title));
+    assert_eq!(
+        site.json(Method::GET, author, Value::Null, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        site.json(Method::PUT, author, json!({}), None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let cookie = site.cookie().await;
+    assert!(!site.dir.join(paths::SETUP_LINK).exists());
+    let draft = value(
+        site.json(Method::GET, author, Value::Null, Some(&cookie))
+            .await,
+    )
+    .await;
+    let mut doc = draft["article"].clone();
+    doc["title"] = json!("这里是我的关于页");
+    doc["body"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"作者简介","marks":[{"type":"bold"}]}]}]});
+    let mut input = json!({"article":doc,"version":draft["version"],"publish":false});
+    let next = value(
+        site.json(Method::PUT, author, input.clone(), Some(&cookie))
+            .await,
+    )
+    .await;
+    assert_eq!(next["hasChanges"], true);
+    assert_eq!(
+        value(site.json(Method::GET, public, Value::Null, None).await).await,
+        original
+    );
+    input["publish"] = json!(true);
+    assert_eq!(
+        site.json(Method::PUT, author, input.clone(), Some(&cookie))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    input["version"] = next["version"].clone();
+    let mut invalid = input.clone();
+    invalid["article"]["cover"] = json!("/unknown-cover");
+    assert_eq!(
+        site.json(Method::PUT, author, invalid, Some(&cookie))
+            .await
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let published = value(site.json(Method::PUT, author, input, Some(&cookie)).await).await;
+    assert_eq!(published["hasChanges"], false);
+    site.router = TestSite::router_at(&site.dir, None);
+    assert_eq!(
+        value(site.json(Method::GET, public, Value::Null, None).await).await,
+        doc
+    );
+    let listing = value(
+        site.json(Method::GET, "/api/posts", Value::Null, None)
+            .await,
+    )
+    .await;
+    assert_eq!(listing["total"], 0);
+}

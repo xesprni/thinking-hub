@@ -1,0 +1,85 @@
+{
+  "site": {
+    "title": "ThinkingHub",
+    "description": "一本技术与日常生活的个人手记。",
+    "locale": "zh-CN",
+    "timeZone": "Asia/Hong_Kong",
+    "archiveIntro": "按分类翻阅手记，也可以搜索标题或摘要。",
+    "about": [
+      "我把路上的见闻、做东西时的取舍，以及生活里容易忘记的小事写在这里。"
+    ]
+  },
+  "categories": [
+    {
+      "name": "山野漫游",
+      "tone": "forest"
+    },
+    {
+      "name": "技术笔记",
+      "tone": "slate"
+    },
+    {
+      "name": "日常随笔",
+      "tone": "ochre"
+    }
+  ],
+  "covers": [
+    {
+      "src": "/images/ridge.webp",
+      "alt": "晨光照亮多洛米蒂山脊与草坡上的小径",
+      "caption": "意大利 · 多洛米蒂山",
+      "photographer": "Lipot Repaszky",
+      "source": "https://www.pexels.com/photo/sunrise-over-dolomites-mountain-path-in-italy-38912563/"
+    },
+    {
+      "src": "/images/trail.webp",
+      "alt": "穿过针叶树林的阳光和小路",
+      "caption": "林间的午后",
+      "photographer": "Lauri Poldre",
+      "source": "https://www.pexels.com/photo/scenic-sunlit-forest-path-in-dense-woodland-33755183/"
+    },
+    {
+      "src": "/images/desk.webp",
+      "alt": "木桌上的电脑与胶片相机",
+      "caption": "窗边工作台",
+      "photographer": "Daniil Komov",
+      "source": "https://www.pexels.com/photo/cozy-workspace-with-laptop-and-camera-on-wooden-desk-34803982/"
+    },
+    {
+      "src": "/images/coffee.webp",
+      "alt": "一束光落在木桌上的咖啡杯里",
+      "caption": "一杯晨间咖啡",
+      "photographer": "Ebru DOĞAN",
+      "source": "https://www.pexels.com/photo/cup-of-coffee-on-a-table-16921451/"
+    },
+    {
+      "src": "/images/coast.webp",
+      "alt": "夕照下的大苏尔海岸",
+      "caption": "美国 · 大苏尔海岸",
+      "photographer": "Zetong Li",
+      "source": "https://www.pexels.com/photo/brown-rock-formation-on-sea-shore-during-sunset-8451260/"
+    },
+    {
+      "src": "/images/notebook.webp",
+      "alt": "放在手写笔记上的钢笔",
+      "caption": "随身笔记本",
+      "photographer": "betül nur akyürek",
+      "source": "https://www.pexels.com/photo/wooden-fountain-pen-on-cursive-written-notebook-34436122/"
+    }
+  ],
+  "defaults": {
+    "category": "日常随笔",
+    "uncategorized": "未分类",
+    "cover": "/images/notebook.webp"
+  },
+  "limits": {
+    "titleChars": 100,
+    "excerptChars": 360,
+    "imageBytes": 6291456,
+    "charactersPerMinute": 300,
+    "pageSize": 9,
+    "maxPageSize": 30,
+    "searchChars": 120,
+    "categoryChars": 40
+  }
+}
