@@ -55,6 +55,8 @@ npm start
 | `BLOG_BIND` | Rust 监听地址，默认 `127.0.0.1:3000` |
 | `BLOG_ORIGIN` | 浏览器访问的完整来源，例如 `https://blog.example.com` |
 | `BLOG_DATA_DIR` | 持久化目录，默认 `data/`，保存数据库和上传的图片。公网域名首次绑定前也在此生成专属设置链接 |
+| `BLOG_SETUP_CLIENT_IP` | 可直接在 `/admin` 完成首次绑定的作者设备出口 IP。仅在尚未绑定时使用 |
+| `BLOG_SETUP_PROXY_IP` | 可选。填写应用在 TCP 连接上看到的受信反向代理 IP。该代理须覆盖 `X-Forwarded-For` 或在末尾追加它实际连接的客户端 IP |
 
 ## 部署与安全
 
@@ -64,7 +66,9 @@ npm start
 BLOG_ORIGIN=https://blog.example.com BLOG_DATA_DIR=/srv/thinkinghub/data ./target/release/thinkinghub
 ```
 
-首次绑定前先确定正式域名。公网部署启动后，在部署机器的数据目录打开 `setup-url.txt` 里的完整 HTTPS 链接，选择保存通行密钥的设备。链接的授权信息由浏览器自动读取，绑定成功后服务会删除链接文件。如果绑定前重启了服务，请使用文件内的新链接。本机开发使用 `localhost`，从回环 IP 打开写作台会自动转到配置的来源。
+首次绑定前先确定正式域名。设置 `BLOG_SETUP_CLIENT_IP` 后，作者从该出口打开站点的 `/admin`，点击「在本机创建通行密钥」即可绑定。经过反向代理时同时设置 `BLOG_SETUP_PROXY_IP`，并确保应用能从 TCP 连接区分该代理与其他来访者。绑定成功后，作者可以从任何网络使用通行密钥登录。
+
+未配置作者出口 IP 的公网部署沿用数据目录中的 `setup-url.txt`，该链接在绑定成功或服务重启时失效。本机开发直接访问 `localhost` 的写作台。
 
 后台登录通过 WebAuthn 验证一次性挑战、站点来源、设备签名和用户验证标志。服务端保存凭据公钥，设备或密码管理器管理私钥。初始化和登录均有频率限制。登录会话有效期为 8 小时，Cookie 使用 HttpOnly 和 SameSite=Strict，HTTPS 下启用 Secure 和 HSTS。写操作校验来源。富文本按允许的节点和链接协议渲染，SQL 查询使用参数绑定。图片上传校验格式、像素、文件大小和解码并发，并重新编码照片。脚本仅从本站加载，弹窗使用每份页面独立的样式 nonce。
 

@@ -2,7 +2,7 @@ mod bootstrap;
 mod credentials;
 mod passkey;
 
-pub(crate) use bootstrap::SetupAccess;
+pub(crate) use bootstrap::{SetupAccess, SetupNetwork};
 pub(crate) use credentials::is_initialized;
 pub(crate) use passkey::{login_options, login_verify, setup_options, setup_verify};
 
@@ -141,6 +141,12 @@ impl Auth {
             .authorize(peer, headers, ticket)
         {
             state.setup_attempts.charge(peer, MAX_ATTEMPTS)?;
+            if ticket.is_none() {
+                eprintln!(
+                    "写作台首次绑定来源未获准，连接地址 {peer}，代理报告的末跳 {:?}",
+                    bootstrap::last_forwarded_ip(headers)
+                );
+            }
             return Err(error);
         }
         state.setup_attempts.0.remove(&peer);

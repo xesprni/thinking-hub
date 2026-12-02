@@ -28,7 +28,7 @@ impl TestSite {
         let dir = std::env::temp_dir().join(format!("shanwai-test-{}", Uuid::new_v4()));
         let media = dir.join("media");
         std::fs::create_dir_all(&media).unwrap();
-        let access = auth::SetupAccess::prepare(&dir, TEST_ORIGIN).unwrap();
+        let access = auth::SetupAccess::prepare(&dir, TEST_ORIGIN, None).unwrap();
         let link = std::fs::read_to_string(dir.join(paths::SETUP_LINK)).unwrap();
         let url = url::Url::parse(link.trim()).unwrap();
         let ticket = url.fragment().unwrap().to_owned();
@@ -221,6 +221,72 @@ async fn public_enrollment_requires_the_operator_link_and_limits_attempts() {
             .await
             .status(),
         StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn setup_from_the_configured_network_needs_no_ticket() {
+    let mut site = TestSite::new();
+    let client: std::net::IpAddr = [192, 0, 2, 40].into();
+    let proxy: std::net::IpAddr = [192, 0, 2, 10].into();
+    let access = auth::SetupAccess::prepare(
+        &site.dir,
+        TEST_ORIGIN,
+        Some(auth::SetupNetwork {
+            client,
+            proxy: Some(proxy),
+        }),
+    )
+    .unwrap();
+    assert!(!site.dir.join(paths::SETUP_LINK).exists());
+    site.router = TestSite::router_at(&site.dir, Some(access));
+    let options = |peer, forwarded: &[&str]| {
+        let mut req = Request::post(SETUP_OPTIONS)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ORIGIN, TEST_ORIGIN)
+            .extension(ConnectInfo(SocketAddr::new(peer, 1234)));
+        for value in forwarded {
+            req = req.header("x-forwarded-for", *value);
+        }
+        site.router
+            .clone()
+            .oneshot(req.body(Body::from("{}")).unwrap())
+    };
+    for (peer, chain) in [
+        (client, vec!["192.0.2.40"]),
+        (proxy, vec!["192.0.2.40, 192.0.2.99"]),
+        (proxy, vec!["192.0.2.99", "192.0.2.40"]),
+        (proxy, vec![]),
+    ] {
+        assert_eq!(
+            options(peer, &chain).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let response = options(proxy, &["192.0.2.40"]).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let flow = cookie_from(&response, "__Host-shanwai-flow");
+    let mut device = SoftPasskey::new(true);
+    let registration = device
+        .do_registration(
+            TEST_ORIGIN.parse().unwrap(),
+            serde_json::from_value(value(response).await).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        site.json(
+            Method::POST,
+            SETUP_VERIFY,
+            serde_json::to_value(registration).unwrap(),
+            Some(&flow)
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        options(proxy, &["192.0.2.40"]).await.unwrap().status(),
+        StatusCode::CONFLICT
     );
 }
 
@@ -841,7 +907,7 @@ async fn authors_can_remove_all_named_categories_and_still_write() {
 fn direct_local_setup_checks_peer_host_and_proxy_headers() {
     use axum::http::{HeaderMap, HeaderValue};
     let dir = std::env::temp_dir();
-    let access = auth::SetupAccess::prepare(&dir, "http://localhost:3112").unwrap();
+    let access = auth::SetupAccess::prepare(&dir, "http://localhost:3112", None).unwrap();
     let local = [127, 0, 0, 1].into();
     let mut headers = HeaderMap::new();
     headers.insert(header::HOST, HeaderValue::from_static("localhost:3112"));

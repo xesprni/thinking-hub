@@ -98,7 +98,11 @@ async fn main() -> anyhow::Result<()> {
     {
         None
     } else {
-        Some(auth::SetupAccess::prepare(&cfg.data, &cfg.origin)?)
+        Some(auth::SetupAccess::prepare(
+            &cfg.data,
+            &cfg.origin,
+            auth::SetupNetwork::from_env()?,
+        )?)
     };
     let state = AppState {
         db,

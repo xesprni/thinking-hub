@@ -30,7 +30,6 @@ export function SetupPage() {
   const [ticket, setTicket] = useState(
     () => window.location.hash.slice(1) || undefined,
   )
-  const needsLink = window.location.protocol === "https:" && !ticket
   const supported = canUsePasskeys()
   const [challenge, setChallenge] = useState<
     (Options & { expires: number }) | null
@@ -61,7 +60,7 @@ export function SetupPage() {
     return () => window.removeEventListener("hashchange", readLink)
   }, [])
   useEffect(() => {
-    if (!supported || needsLink) return
+    if (!supported) return
     const controller = new AbortController()
     setChallenge(null)
     setDeviceKey(null)
@@ -88,7 +87,7 @@ export function SetupPage() {
       controller.abort()
       WebAuthnAbortService.cancelCeremony()
     }
-  }, [ticket, needsLink, supported, revision, onSetupComplete])
+  }, [ticket, supported, revision, onSetupComplete])
 
   async function enroll(device: PasskeyDevice) {
     if (!challenge || activeDevice) return
@@ -146,11 +145,6 @@ export function SetupPage() {
         {!supported ? (
           <p role="alert" className="form-error">
             {unsupportedMessage}
-          </p>
-        ) : needsLink ? (
-          <p className="field-help">
-            请打开部署机器数据目录中 <code>setup-url.txt</code>{" "}
-            里的专属链接，完成首次绑定。
           </p>
         ) : (
           <div className="unlock-form">
