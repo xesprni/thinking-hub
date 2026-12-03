@@ -28,6 +28,8 @@ pub struct Limits {
     pub max_page_size: i64,
     pub search_chars: usize,
     pub category_chars: usize,
+    pub chart_points: usize,
+    pub chart_label_chars: usize,
 }
 #[derive(Deserialize)]
 pub struct Journal {

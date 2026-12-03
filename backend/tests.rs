@@ -557,6 +557,79 @@ fn structured_content_keeps_only_supported_formatting() {
     assert!(empty.validate(true).is_err());
 }
 
+#[test]
+fn tables_keep_merged_headers_and_require_a_complete_grid() {
+    let mut article = content::Article::blank(JOURNAL.defaults.category.clone());
+    article.title = "观测记录".into();
+    let cell = json!({"type":"tableCell","content":[{"type":"paragraph"}]});
+    let heading = json!({"type":"tableHeader","attrs":{"rowspan":2,"colspan":2,"align":"center","colwidth":[88,96]},
+        "content":[{"type":"paragraph","content":[{"type":"text","text":"日期"}]}]});
+    let rows = json!([
+        {"type":"tableRow","content":[heading,cell]},
+        {"type":"tableRow","content":[cell]}
+    ]);
+    let body = |rows: Value| json!({"type":"doc","content":[{"type":"table","content":rows}]});
+    article.body = serde_json::from_value(body(rows.clone())).unwrap();
+    assert!(article.validate(true).is_ok());
+    assert_eq!(
+        serde_json::to_value(&article.body).unwrap(),
+        body(rows.clone())
+    );
+
+    let mut missing = rows.clone();
+    missing[1]["content"] = json!([]);
+    let mut overshoot = rows.clone();
+    overshoot[0]["content"][0]["attrs"]["rowspan"] = json!(3);
+    let mut invalid_span = rows.clone();
+    invalid_span[0]["content"][0]["attrs"]["colspan"] = json!(0);
+    let mut orphan = rows;
+    orphan[1]["content"][0]["content"] = json!([{"type":"tableRow"}]);
+    for invalid in [missing, overshoot, invalid_span, orphan, json!([])] {
+        article.body = serde_json::from_value(body(invalid)).unwrap();
+        assert!(article.validate(false).is_err());
+    }
+}
+
+#[test]
+fn chart_only_articles_keep_their_values_and_reject_invalid_series() {
+    let mut article = content::Article::blank(JOURNAL.defaults.category.clone());
+    article.title = "海拔变化".into();
+    let body = |kind: &str, points: Value| {
+        json!({"type":"doc","content":[{"type":"chart",
+        "attrs":{"kind":kind,"title":"","points":points}}]})
+    };
+    for kind in ["bar", "line", "pie"] {
+        let doc = body(
+            kind,
+            json!([{"label":"起点","value":0},{"label":"山顶","value":12.5}]),
+        );
+        article.body = serde_json::from_value(doc.clone()).unwrap();
+        assert!(article.validate(true).is_ok());
+        assert_eq!(serde_json::to_value(&article.body).unwrap(), doc);
+    }
+    article.body =
+        serde_json::from_value(body("line", json!([{"label":"下坡","value":-1.5}]))).unwrap();
+    assert!(article.validate(true).is_ok());
+    for invalid in [
+        body("pie", json!([{"label":"下坡","value":-1}])),
+        body("pie", json!([{"label":"起点","value":0}])),
+        body("bar", json!([{"label":"  ","value":2}])),
+        body("line", json!([{"label":"山顶","value":"12.5"}])),
+        body("line", json!([])),
+        body("other", json!([{"label":"起点","value":1}])),
+        body(
+            "bar",
+            json!(vec![
+                json!({"label":"日期","value":1});
+                JOURNAL.limits.chart_points + 1
+            ]),
+        ),
+    ] {
+        article.body = serde_json::from_value(invalid).unwrap();
+        assert!(article.validate(false).is_err());
+    }
+}
+
 #[tokio::test]
 async fn reader_shell_nonce_is_unique_and_matches_policy() {
     let site = TestSite::new();

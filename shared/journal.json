@@ -80,6 +80,8 @@
     "pageSize": 9,
     "maxPageSize": 30,
     "searchChars": 120,
-    "categoryChars": 40
+    "categoryChars": 40,
+    "chartPoints": 40,
+    "chartLabelChars": 80
   }
 }

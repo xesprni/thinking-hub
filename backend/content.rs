@@ -74,6 +74,8 @@ fn is_block(kind: &str) -> bool {
             | "orderedList"
             | "codeBlock"
             | "image"
+            | "table"
+            | "chart"
             | "horizontalRule"
     )
 }
@@ -83,6 +85,115 @@ struct Size {
     nodes: usize,
     characters: usize,
     images: usize,
+}
+
+fn cell_span(cell: &Node, key: &str) -> Option<usize> {
+    match cell.attrs.get(key) {
+        None => Some(1),
+        Some(value) => usize::try_from(value.as_u64()?)
+            .ok()
+            .filter(|n| (1..=document::MAX_NODES).contains(n)),
+    }
+}
+
+// 每列记录当前单元格结束的行号，保证跨行、跨列的格子无重叠或空洞。
+fn valid_table(rows: &[Node]) -> bool {
+    let Some(first) = rows.first() else {
+        return false;
+    };
+    let Some(width) = first
+        .content
+        .iter()
+        .try_fold(0usize, |n, cell| n.checked_add(cell_span(cell, "colspan")?))
+    else {
+        return false;
+    };
+    if width == 0 || width > document::MAX_NODES / rows.len() {
+        return false;
+    }
+    let mut occupied_until = vec![0; width];
+    for (index, row) in rows.iter().enumerate() {
+        if row.kind != "tableRow" {
+            return false;
+        }
+        let mut column = 0;
+        for cell in &row.content {
+            while column < width && occupied_until[column] > index {
+                column += 1;
+            }
+            let (Some(cols), Some(lines)) =
+                (cell_span(cell, "colspan"), cell_span(cell, "rowspan"))
+            else {
+                return false;
+            };
+            if column + cols > width || index + lines > rows.len() {
+                return false;
+            }
+            let slots = &mut occupied_until[column..column + cols];
+            if slots.iter().any(|&end| end > index) {
+                return false;
+            }
+            slots.fill(index + lines);
+            column += cols;
+        }
+        if occupied_until.iter().any(|&end| end <= index) {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_chart(attrs: &mut Map<String, Value>) -> ApiResult<usize> {
+    let invalid = || ApiError::bad("图表需要有效的类型、标签和数值。");
+    let pie = match attrs.get("kind").and_then(Value::as_str) {
+        Some("bar" | "line") => false,
+        Some("pie") => true,
+        _ => return Err(invalid()),
+    };
+    let title = attrs
+        .get("title")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    let mut characters = title.chars().count();
+    if characters > JOURNAL.limits.title_chars || title.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let points = attrs
+        .get_mut("points")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?;
+    if points.is_empty() || points.len() > JOURNAL.limits.chart_points {
+        return Err(invalid());
+    }
+    let mut has_positive = false;
+    for point in points {
+        let point = point.as_object_mut().ok_or_else(invalid)?;
+        let label = point
+            .get("label")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let length = label.chars().count();
+        let value = point
+            .get("value")
+            .and_then(Value::as_f64)
+            .ok_or_else(invalid)?;
+        if label.trim().is_empty()
+            || length > JOURNAL.limits.chart_label_chars
+            || label.chars().any(char::is_control)
+            || !value.is_finite()
+            || (pie && value < 0.0)
+        {
+            return Err(invalid());
+        }
+        characters += length;
+        has_positive |= value > 0.0;
+        point.retain(|key, _| matches!(key.as_str(), "label" | "value"));
+    }
+    if pie && !has_positive {
+        return Err(ApiError::bad("饼图至少需要一个大于零的数值。"));
+    }
+    attrs.retain(|key, _| matches!(key.as_str(), "kind" | "title" | "points"));
+    Ok(characters)
 }
 
 // 校验树结构并只保留编辑器支持的属性。阅读页按节点渲染，无需执行作者提交的 HTML。
@@ -96,7 +207,7 @@ fn validate_node(node: &mut Node, depth: usize, size: &mut Size) -> ApiResult<()
         return Err(ApiError::bad("正文层级或格式过多，请分成两篇文章。"));
     }
     let children_valid = match node.kind.as_str() {
-        "doc" | "blockquote" => {
+        "doc" | "blockquote" | "tableCell" | "tableHeader" => {
             !node.content.is_empty() && node.content.iter().all(|n| is_block(&n.kind))
         }
         "listItem" => {
@@ -106,6 +217,11 @@ fn validate_node(node: &mut Node, depth: usize, size: &mut Size) -> ApiResult<()
         "orderedList" | "bulletList" => {
             !node.content.is_empty() && node.content.iter().all(|n| n.kind == "listItem")
         }
+        "table" => valid_table(&node.content),
+        "tableRow" => node
+            .content
+            .iter()
+            .all(|n| matches!(n.kind.as_str(), "tableCell" | "tableHeader")),
         "paragraph" | "heading" => node
             .content
             .iter()
@@ -114,7 +230,7 @@ fn validate_node(node: &mut Node, depth: usize, size: &mut Size) -> ApiResult<()
             .content
             .iter()
             .all(|n| n.kind == "text" && n.marks.is_empty()),
-        "text" | "image" | "hardBreak" | "horizontalRule" => node.content.is_empty(),
+        "text" | "image" | "chart" | "hardBreak" | "horizontalRule" => node.content.is_empty(),
         _ => false,
     };
     if !children_valid
@@ -141,6 +257,19 @@ fn validate_node(node: &mut Node, depth: usize, size: &mut Size) -> ApiResult<()
         }
     }
     match node.kind.as_str() {
+        "chart" => size.characters += validate_chart(&mut node.attrs)?,
+        "tableCell" | "tableHeader" => {
+            let colspan = cell_span(node, "colspan").ok_or_else(invalid)?;
+            node.attrs.retain(|key, value| match key.as_str() {
+                "colspan" | "rowspan" => true,
+                "align" => matches!(value.as_str(), Some("left" | "center" | "right")),
+                "colwidth" => value.as_array().is_some_and(|widths| {
+                    widths.len() == colspan
+                        && widths.iter().all(|w| w.as_u64().is_some_and(|n| n <= 8192))
+                }),
+                _ => false,
+            });
+        }
         "text" => {
             let text = node
                 .text

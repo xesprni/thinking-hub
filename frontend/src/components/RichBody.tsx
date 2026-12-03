@@ -1,6 +1,9 @@
 import { Fragment, type ReactNode } from "react"
 import type { JSONContent } from "@tiptap/react"
 import { photoInfo, safeLink } from "@/lib/site"
+import { readChart } from "@/lib/chart"
+import { ArticleChart } from "./ArticleChart"
+import { ArticleImage } from "./ArticleImage"
 
 function render(node: JSONContent, index: number): ReactNode {
   const children = node.content?.map(render)
@@ -37,9 +40,47 @@ function render(node: JSONContent, index: number): ReactNode {
       return <hr key={index} />
     case "hardBreak":
       return <br key={index} />
+    case "table":
+      return (
+        <div
+          key={index}
+          className="tableWrapper"
+          role="region"
+          aria-label="文章表格"
+          tabIndex={0}
+        >
+          <table>
+            <tbody>{children}</tbody>
+          </table>
+        </div>
+      )
+    case "tableRow":
+      return <tr key={index}>{children}</tr>
+    case "tableHeader":
+    case "tableCell": {
+      const Cell = node.type === "tableHeader" ? "th" : "td"
+      const widths: number[] | undefined = node.attrs?.colwidth
+      return (
+        <Cell
+          key={index}
+          colSpan={node.attrs?.colspan}
+          rowSpan={node.attrs?.rowspan}
+          style={{
+            textAlign: node.attrs?.align,
+            width: widths?.reduce((sum, width) => sum + width, 0) || undefined,
+          }}
+        >
+          {children}
+        </Cell>
+      )
+    }
+    case "chart": {
+      const chart = readChart(node.attrs)
+      return chart && <ArticleChart key={index} chart={chart} />
+    }
     case "image":
       return (
-        <img
+        <ArticleImage
           key={index}
           src={node.attrs?.src}
           alt={node.attrs?.alt || photoInfo(node.attrs?.src)?.alt || ""}

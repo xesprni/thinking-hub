@@ -496,7 +496,7 @@
   margin-inline-end: var(--tool-gap);
   background: var(--line-strong);
 }
-.tool-group:last-child {
+.history-tools {
   margin-inline-start: auto;
 }
 .editor-tools button {
@@ -524,6 +524,49 @@
 }
 .editor-tools button:disabled {
   opacity: 0.38;
+}
+.table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 0.15rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--line);
+}
+.table-tools button {
+  width: auto;
+  padding-inline: 0.45rem;
+  font-size: 0.8rem;
+}
+.edit-body .selectedCell {
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.chart-form {
+  display: grid;
+  gap: 0.85rem;
+}
+.chart-form .field-help {
+  margin-top: -0.5rem;
+}
+.editor-chart {
+  position: relative;
+}
+.editor-chart figcaption {
+  padding-inline-end: 5.5rem;
+}
+.chart-edit {
+  position: absolute;
+  top: clamp(0.75rem, 2vw, 1.25rem);
+  right: clamp(0.75rem, 2vw, 1.25rem);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--hero);
+  color: var(--pine);
+  font-size: 0.8rem;
 }
 .edit-body {
   min-height: clamp(18rem, 48vh, 34rem);
@@ -580,6 +623,7 @@
   display: block;
 }
 .preview-dialog[data-slot="dialog-content"] {
+  grid-template-columns: minmax(0, 1fr);
   width: min(90vw, 760px);
   max-width: 760px;
 }
@@ -639,19 +683,6 @@
   }
   .studio-heading .button-row [data-slot="button"] {
     padding-inline: 0.5rem;
-  }
-}
-@media (max-width: 30rem) {
-  .editor-tools {
-    display: grid;
-    grid-template-columns: max-content 1fr max-content;
-  }
-  /* 第二行从段落工具起，右侧的撤销和重做与上方插入工具对齐。 */
-  .tool-group:nth-last-child(2) {
-    grid-column: span 2;
-  }
-  .tool-group:nth-last-child(2)::before {
-    display: none;
   }
 }
 @media (max-width: 22.5rem) {

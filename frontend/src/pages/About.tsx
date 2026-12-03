@@ -4,6 +4,7 @@ import { Archive } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Failure, Loading, useTitle } from "@/components/common"
 import { RichBody } from "@/components/RichBody"
+import { ArticleImage } from "@/components/ArticleImage"
 import { useResource, type PageContent } from "@/lib/api"
 import { covers, endpoints, paths, photoInfo, site } from "@/lib/site"
 export function AboutPage() {
@@ -59,7 +60,7 @@ export function AboutContent({
   return (
     <div className="about">
       <div className="about-photo">
-        <img
+        <ArticleImage
           src={page.cover}
           alt={photoInfo(page.cover)?.alt ?? ""}
           width="900"

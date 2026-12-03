@@ -493,8 +493,12 @@ h3 {
 .reader-cover {
   margin-bottom: 2rem;
 }
-.reader-cover img,
+.reader-cover .article-image,
 .preview-cover {
+  width: 100%;
+}
+.reader-cover img,
+.preview-cover img {
   width: 100%;
   aspect-ratio: 2.02;
   object-fit: cover;
@@ -598,6 +602,191 @@ h3 {
   border-radius: var(--radius);
   max-height: 70vh;
   object-fit: contain;
+}
+.article-image {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius);
+  cursor: zoom-in;
+}
+.image-lightbox[data-slot="dialog-content"] {
+  display: block;
+  width: max-content;
+  max-width: calc(100vw - 1rem);
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--line);
+  background: var(--surface);
+}
+.lightbox-tools,
+.lightbox-tools button {
+  display: flex;
+  align-items: center;
+}
+.lightbox-tools {
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+}
+.lightbox-tools button {
+  justify-content: center;
+  gap: 0.4rem;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+.lightbox-tools button:hover {
+  background: var(--wash);
+}
+.lightbox-tools svg {
+  width: 1rem;
+  height: 1rem;
+}
+.lightbox-view {
+  max-height: calc(100dvh - 4.5rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lightbox-view img {
+  margin: auto;
+  width: auto;
+  height: auto;
+  max-height: calc(100dvh - 4.5rem);
+  object-fit: contain;
+}
+.lightbox-view[data-original="true"] img {
+  max-width: none;
+  max-height: none;
+}
+.prose .tableWrapper,
+.chart-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.prose .tableWrapper table,
+.chart-data table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94rem;
+  line-height: 1.6;
+}
+.tableWrapper :is(td, th),
+.chart-data :is(td, th) {
+  min-width: 4.5rem;
+  border: 1px solid var(--line-strong);
+  padding: 0.5rem 0.75rem;
+  text-align: start;
+  vertical-align: top;
+}
+.tableWrapper th,
+.chart-data thead {
+  background: var(--hero);
+  color: var(--pine);
+  font-weight: 650;
+}
+.tableWrapper :is(th, td) > p {
+  margin: 0;
+}
+.tableWrapper :is(th, td) > p + p {
+  margin-top: 0.45rem;
+}
+.article-chart {
+  min-width: 0;
+  padding: clamp(0.75rem, 2vw, 1.25rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  line-height: 1.55;
+}
+.article-chart figcaption {
+  margin-bottom: 0.9rem;
+  font: 650 1.1rem/1.5 var(--serif);
+}
+.chart-scroll svg {
+  display: block;
+}
+.chart-gridline {
+  stroke: var(--line);
+  stroke-dasharray: 3 4;
+}
+.chart-baseline {
+  stroke: var(--subtle);
+}
+.chart-bar,
+.chart-point {
+  fill: var(--tag-forest);
+}
+.chart-line {
+  stroke: var(--tag-forest);
+  stroke-width: 2;
+}
+.chart-value,
+.chart-label {
+  text-anchor: middle;
+  fill: var(--ink);
+  font: 500 12px var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.chart-label {
+  fill: var(--muted);
+}
+.chart-data {
+  margin-top: 0.65rem;
+}
+.chart-data summary {
+  width: fit-content;
+  color: var(--pine);
+  cursor: pointer;
+  font-size: 0.82rem;
+}
+.chart-data table {
+  margin-top: 0.5rem;
+}
+.chart-data tbody th {
+  font-weight: 400;
+}
+.chart-data :is(th, td):last-child,
+.chart-number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.chart-pie {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.2rem;
+}
+.chart-disc {
+  width: min(10rem, 100%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.prose .chart-key {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 22rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+.chart-key li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.chart-swatch {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
 }
 .prose hr {
   height: 1px;

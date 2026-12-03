@@ -9,6 +9,7 @@ import {
   useTitle,
 } from "@/components/common"
 import { RichBody } from "@/components/RichBody"
+import { ArticleImage } from "@/components/ArticleImage"
 import { ApiError, type Detail, useResource } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { endpoints, paths, photoInfo } from "@/lib/site"
@@ -61,7 +62,7 @@ export function ReadingPage() {
         />
       </header>
       <figure className="reader-cover">
-        <img
+        <ArticleImage
           src={article.cover}
           width="1200"
           height="650"

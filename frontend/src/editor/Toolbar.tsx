@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { type Editor, useEditorState } from "@tiptap/react"
 import {
   Bold,
+  ChartColumn,
   Code2,
   Heading2,
   Heading3,
@@ -12,6 +13,7 @@ import {
   ListOrdered,
   Quote,
   Redo2,
+  Table2,
   Underline,
   Undo2,
   Unlink,
@@ -28,6 +30,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { errorMessage, uploadPhoto } from "@/lib/api"
 import { safeLink, view } from "@/lib/site"
+import { readChart } from "@/lib/chart"
+import { ChartDialog } from "./ChartDialog"
 
 type Tool = {
   label: string
@@ -36,6 +40,17 @@ type Tool = {
   disabled?: boolean
   run: () => void
 }
+
+const tableActions = [
+  ["addRowAfter", "下方加行"],
+  ["addColumnAfter", "右侧加列"],
+  ["toggleHeaderRow", "切换表头"],
+  ["mergeCells", "合并单元格"],
+  ["splitCell", "拆分单元格"],
+  ["deleteRow", "删除行"],
+  ["deleteColumn", "删除列"],
+  ["deleteTable", "删除表格"],
+] as const
 
 export function Toolbar({
   editor,
@@ -48,25 +63,39 @@ export function Toolbar({
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState("")
   const [linkOpen, setLinkOpen] = useState(false)
+  const [chartOpen, setChartOpen] = useState(false)
   const [url, setUrl] = useState("")
   const [linkError, setLinkError] = useState("")
   // 订阅按钮选中态，而不是整棵文档；移动光标不会让写作页和侧栏全部重绘。
   const state = useEditorState({
     editor,
-    selector: ({ editor: e }) => ({
-      bold: e.isActive("bold"),
-      italic: e.isActive("italic"),
-      underline: e.isActive("underline"),
-      h2: e.isActive("heading", { level: 2 }),
-      h3: e.isActive("heading", { level: 3 }),
-      bullet: e.isActive("bulletList"),
-      ordered: e.isActive("orderedList"),
-      quote: e.isActive("blockquote"),
-      code: e.isActive("codeBlock"),
-      link: e.isActive("link"),
-      undo: e.can().undo(),
-      redo: e.can().redo(),
-    }),
+    selector: ({ editor: e }) => {
+      const table = e.isActive("table")
+      const can = e.can()
+      return {
+        bold: e.isActive("bold"),
+        italic: e.isActive("italic"),
+        underline: e.isActive("underline"),
+        h2: e.isActive("heading", { level: 2 }),
+        h3: e.isActive("heading", { level: 3 }),
+        bullet: e.isActive("bulletList"),
+        ordered: e.isActive("orderedList"),
+        quote: e.isActive("blockquote"),
+        code: e.isActive("codeBlock"),
+        link: e.isActive("link"),
+        chart: e.isActive("chart"),
+        table,
+        tableActions: table
+          ? tableActions.map(([command, label]) => ({
+              command,
+              label,
+              enabled: can[command](),
+            }))
+          : [],
+        undo: can.undo(),
+        redo: can.redo(),
+      }
+    },
   })
   const chain = () => editor.chain().focus()
   const groups: { label: string; tools: Tool[] }[] = [
@@ -128,6 +157,22 @@ export function Toolbar({
           Icon: ImagePlus,
           disabled: uploading,
           run: () => file.current?.click(),
+        },
+        {
+          label: "插入表格",
+          Icon: Table2,
+          active: state.table,
+          disabled: state.table,
+          run: () =>
+            chain()
+              .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+              .run(),
+        },
+        {
+          label: state.chart ? "编辑选中图表" : "插入图表",
+          Icon: ChartColumn,
+          active: state.chart,
+          run: () => setChartOpen(true),
         },
       ],
     },
@@ -219,7 +264,11 @@ export function Toolbar({
       <div className="editor-tools" role="group" aria-label="正文格式">
         {groups.map((group) => (
           <div
-            className="tool-group"
+            className={
+              group.label === "编辑历史"
+                ? "tool-group history-tools"
+                : "tool-group"
+            }
             key={group.label}
             role="group"
             aria-label={group.label}
@@ -240,6 +289,28 @@ export function Toolbar({
             ))}
           </div>
         ))}
+        {state.table && (
+          <div
+            className="table-tools"
+            role="group"
+            aria-label="表格操作"
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {state.tableActions.map(({ command, label, enabled }) =>
+              !enabled &&
+              (command === "mergeCells" || command === "splitCell") ? null : (
+                <button
+                  key={command}
+                  type="button"
+                  disabled={!enabled}
+                  onClick={() => chain()[command]().run()}
+                >
+                  {label}
+                </button>
+              ),
+            )}
+          </div>
+        )}
       </div>
       <input
         type="file"
@@ -261,6 +332,21 @@ export function Toolbar({
         <p className="form-error" role="alert">
           {error}
         </p>
+      )}
+      {chartOpen && (
+        <ChartDialog
+          initial={
+            state.chart
+              ? (readChart(editor.getAttributes("chart")) ?? undefined)
+              : undefined
+          }
+          onSave={(chart) =>
+            state.chart
+              ? chain().updateAttributes("chart", chart).run()
+              : chain().insertContent({ type: "chart", attrs: chart }).run()
+          }
+          onClose={() => setChartOpen(false)}
+        />
       )}
       <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
         <DialogContent

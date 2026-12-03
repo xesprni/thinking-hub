@@ -8,6 +8,8 @@ import {
 } from "@/components/ui/dialog"
 import { AiPercentage, Category } from "@/components/common"
 import { RichBody } from "@/components/RichBody"
+import { ArticleImage } from "@/components/ArticleImage"
+import { photoInfo } from "@/lib/site"
 
 export function PreviewDialog({
   preview,
@@ -37,10 +39,12 @@ export function PreviewDialog({
               <h1>{preview.title || "无标题草稿"}</h1>
               <p className="preview-excerpt">{preview.excerpt}</p>
               <AiPercentage value={preview.aiPercentage} />
-              <img
+              <ArticleImage
                 className="preview-cover"
                 src={preview.cover}
-                alt="文章封面"
+                alt={
+                  photoInfo(preview.cover)?.alt ?? (preview.title || "文章封面")
+                }
               />
               <RichBody body={preview.body} />
             </article>
