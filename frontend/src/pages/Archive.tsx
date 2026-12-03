@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react"
 import { useSearchParams } from "react-router"
-import { ChevronLeft, ChevronRight, Search, X } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Search, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import {
   Empty,
   Failure,
   Filters,
   Loading,
+  Pager,
   PostCard,
   useTitle,
 } from "@/components/common"
@@ -107,29 +107,12 @@ export function ArchivePage() {
               </button>
             </Empty>
           )}
-          {data.pages > 1 && (
-            <nav className="pager" aria-label="归档分页">
-              <Button
-                variant="outline"
-                disabled={data.page === 1}
-                onClick={() => update("page", String(data.page - 1))}
-              >
-                <ChevronLeft />
-                上一页
-              </Button>
-              <span>
-                {data.page} / {data.pages}
-              </span>
-              <Button
-                variant="outline"
-                disabled={data.page === data.pages}
-                onClick={() => update("page", String(data.page + 1))}
-              >
-                下一页
-                <ChevronRight />
-              </Button>
-            </nav>
-          )}
+          <Pager
+            page={data.page}
+            pages={data.pages}
+            label="归档分页"
+            onChange={(page) => update("page", String(page))}
+          />
         </>
       )}
     </div>

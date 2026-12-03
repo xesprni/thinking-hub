@@ -5,6 +5,7 @@ import {
   FilePenLine,
   Bookmark,
   LogOut,
+  MessageSquare,
   Pencil,
   Plus,
   Search,
@@ -91,6 +92,12 @@ export function AdminList() {
         <h1>写作台</h1>
         <p>整理草稿，发布新的手记。</p>
         <div className="button-row">
+          <Button asChild variant="outline">
+            <Link to={paths.adminGuestbook}>
+              <MessageSquare />
+              留言管理
+            </Link>
+          </Button>
           <Button asChild variant="outline">
             <Link to={paths.adminCategories}>
               <Tags />

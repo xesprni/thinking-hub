@@ -12,11 +12,13 @@ export const view = {
 export const paths = {
   home: "/",
   archive: "/archive",
+  guestbook: "/guestbook",
   about: "/about",
   admin: "/admin",
   adminSetup: "/admin/setup",
   adminAbout: "/admin/about",
   adminCategories: "/admin/categories",
+  adminGuestbook: "/admin/guestbook",
   post: (id: string) => `/posts/${encodeURIComponent(id)}`,
   write: (id: string) => `/admin/write/${encodeURIComponent(id)}`,
 }
@@ -25,6 +27,8 @@ const admin = "/api/admin"
 export const endpoints = {
   about: "/api/about",
   categories: "/api/categories",
+  guestbook: "/api/guestbook",
+  adminMessage: (id: number) => `${admin}/guestbook/${id}`,
   adminCategories: `${admin}/categories`,
   adminCategory: (id: number) => `${admin}/categories/${id}`,
   adminAbout: `${admin}/about`,

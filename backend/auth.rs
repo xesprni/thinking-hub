@@ -9,6 +9,7 @@ pub(crate) use passkey::{login_options, login_verify, setup_options, setup_verif
 use crate::{
     ApiError, ApiResult, AppState,
     config::{JOURNAL, security::*},
+    rate_limit::Attempts,
 };
 use axum::{
     Json,
@@ -20,7 +21,12 @@ use axum::{
 use passkey::Ceremony;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Instant};
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::{Webauthn, WebauthnBuilder};
@@ -29,25 +35,6 @@ fn random_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-#[derive(Default)]
-struct Attempts(HashMap<IpAddr, (Instant, u8)>);
-impl Attempts {
-    fn charge(&mut self, peer: IpAddr, limit: u8) -> ApiResult<()> {
-        self.0.retain(|_, (at, _)| at.elapsed() < ATTEMPT_WINDOW);
-        if self.0.len() >= MAX_PEERS && !self.0.contains_key(&peer) {
-            return Err(ApiError::busy());
-        }
-        let (_, used) = self.0.entry(peer).or_insert((Instant::now(), 0));
-        if *used >= limit {
-            return Err(ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "尝试次数过多，请一分钟后再试。",
-            ));
-        }
-        *used += 1;
-        Ok(())
-    }
-}
 #[derive(Default)]
 struct Transient {
     sessions: HashMap<String, Instant>,
@@ -149,7 +136,7 @@ impl Auth {
             }
             return Err(error);
         }
-        state.setup_attempts.0.remove(&peer);
+        state.setup_attempts.clear(peer);
         Ok(())
     }
     fn begin(
@@ -238,7 +225,7 @@ pub async fn require_author(
     Ok(next.run(req).await)
 }
 pub async fn require_origin(
-    State(s): State<AppState>,
+    State(allowed): State<Arc<[String]>>,
     req: Request,
     next: Next,
 ) -> ApiResult<Response> {
@@ -247,11 +234,11 @@ pub async fn require_origin(
             .headers()
             .get(header::ORIGIN)
             .and_then(|v| v.to_str().ok())
-            != Some(s.origin.as_str())
+            .is_none_or(|origin| !allowed.iter().any(|candidate| candidate == origin))
     {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "请从本站的写作台执行此操作。",
+            "请从本站页面执行此操作。",
         ));
     }
     Ok(next.run(req).await)

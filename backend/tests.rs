@@ -40,14 +40,22 @@ impl TestSite {
         }
     }
     fn router_at(dir: &Path, bootstrap: Option<auth::SetupAccess>) -> axum::Router {
+        Self::router_for_origin(dir, bootstrap, TEST_ORIGIN)
+    }
+    fn router_for_origin(
+        dir: &Path,
+        bootstrap: Option<auth::SetupAccess>,
+        origin: &str,
+    ) -> axum::Router {
         let media = dir.join("media");
         let app = AppState {
             db: storage::Db::init(dir.join("db")).unwrap(),
-            auth: Arc::new(auth::Auth::new(TEST_ORIGIN, bootstrap).unwrap()),
-            secure: true,
-            origin: Arc::new(TEST_ORIGIN.to_owned()),
+            auth: Arc::new(auth::Auth::new(origin, bootstrap).unwrap()),
+            secure: origin.starts_with("https://"),
+            origin: Arc::new(origin.to_owned()),
             media,
             image_slots: Arc::new(Semaphore::new(1)),
+            guestbook_attempts: Default::default(),
         };
         // 使用隔离的模板和数据库，测试无需预先构建前端，也不会触碰用户草稿。
         std::fs::write(
@@ -169,6 +177,169 @@ async fn value(res: Response) -> Value {
         res.status()
     );
     serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn guestbook_persists_public_messages_and_only_the_author_can_remove_them() {
+    const BOARD: &str = "/api/guestbook";
+    let mut site = TestSite::new();
+    let request_id = Uuid::new_v4().to_string();
+    let input = json!({"requestId":request_id, "body":"  第一行\n第二行 🍃  "});
+    let post = || site.json(Method::POST, BOARD, input.clone(), None);
+    let (first, retry) = tokio::join!(post(), post());
+    assert!(matches!(
+        (first.status(), retry.status()),
+        (StatusCode::CREATED, StatusCode::OK) | (StatusCode::OK, StatusCode::CREATED)
+    ));
+    let message = value(first).await;
+    assert_eq!(message, value(retry).await);
+    assert_eq!(message["nickname"], "匿名访客");
+    assert_eq!(message["body"], "第一行\n第二行 🍃");
+    assert!(message.get("requestId").is_none());
+    assert_eq!(
+        site.json(
+            Method::POST,
+            BOARD,
+            json!({"requestId":request_id, "body":"新的内容"}),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+
+    let named = value(
+        site.json(
+            Method::POST,
+            BOARD,
+            json!({"nickname":"  阿青 ", "body":"你好！"}),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(named["nickname"], "阿青");
+    let url = format!("/api/admin/guestbook/{}", message["id"]);
+    assert_eq!(
+        site.json(Method::DELETE, &url, Value::Null, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let author = site.cookie().await;
+    assert_eq!(
+        site.send(Method::DELETE, &url, Body::empty(), None, Some(&author))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            site.json(Method::DELETE, &url, Value::Null, Some(&author))
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+    site.router = TestSite::router_at(&site.dir, None);
+    let public = value(
+        site.send(Method::GET, BOARD, Body::empty(), None, None)
+            .await,
+    )
+    .await;
+    assert_eq!(public["total"], 1);
+    assert_eq!(public["messages"], json!([named]));
+}
+
+#[tokio::test]
+async fn local_guestbook_accepts_the_dev_servers_loopback_address() {
+    let mut site = TestSite::new();
+    site.router = TestSite::router_for_origin(&site.dir, None, "http://localhost:5174");
+    let send = |path, origin| {
+        site.send(
+            Method::POST,
+            path,
+            Body::from(r#"{"body":"本机留言"}"#),
+            Some(origin),
+            None,
+        )
+    };
+    assert_eq!(
+        send("/api/guestbook", "http://127.0.0.1:5174")
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        send("/api/guestbook", "http://127.0.0.1:8000")
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send("/api/admin/posts", "http://127.0.0.1:5174")
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn guestbook_validates_input_and_pages_messages_newest_first() {
+    const BOARD: &str = "/api/guestbook";
+    let site = TestSite::new();
+    let submit = |input| site.json(Method::POST, BOARD, input, None);
+    let limits = &JOURNAL.limits;
+    for input in [
+        json!({"body":" \n "}),
+        json!({"body":"字".repeat(limits.guest_message_chars + 1)}),
+        json!({"nickname":"长".repeat(limits.guest_name_chars + 1), "body":"你好"}),
+    ] {
+        assert_eq!(
+            submit(input).await.status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    let size = guestbook::REQUEST_BYTES;
+    assert_eq!(
+        submit(json!({"body":"x".repeat(size)})).await.status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let valid = json!({"body":"一条留言"});
+    assert_eq!(
+        site.send(
+            Method::POST,
+            BOARD,
+            Body::from(valid.to_string()),
+            Some("https://elsewhere.test"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    let oldest = value(submit(json!({"body":"🍃".repeat(limits.guest_message_chars)})).await).await;
+    for n in 1..=limits.page_size {
+        assert_eq!(
+            submit(json!({"body":n.to_string()})).await.status(),
+            StatusCode::CREATED
+        );
+    }
+    let latest = value(site.json(Method::GET, BOARD, Value::Null, None).await).await;
+    assert_eq!(latest["total"], limits.page_size + 1);
+    assert_eq!(latest["pages"], 2);
+    assert_eq!(
+        latest["messages"].as_array().unwrap().len(),
+        limits.page_size as usize
+    );
+    assert_eq!(latest["messages"][0]["body"], limits.page_size.to_string());
+    let last = value(
+        site.json(Method::GET, "/api/guestbook?page=999", Value::Null, None)
+            .await,
+    )
+    .await;
+    assert_eq!(last["page"], 2);
+    assert_eq!(last["messages"], json!([oldest]));
 }
 
 #[tokio::test]
@@ -770,7 +941,7 @@ async fn version_one_migration_preserves_posts_and_drafts() {
     let site = TestSite::new();
     let path = site.dir.join("db");
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE author_passkey; DROP TABLE about_page; DROP TABLE categories; PRAGMA user_version=1;
+    conn.execute_batch("DROP TABLE author_passkey; DROP TABLE about_page; DROP TABLE categories; DROP TABLE guestbook_messages; PRAGMA user_version=1;
         INSERT INTO posts(id,draft_summary,updated_at,draft) VALUES('existing-draft','{}',42,'saved content');").unwrap();
     drop(conn);
     let migrated = storage::Db::init(path).unwrap();
@@ -793,7 +964,7 @@ async fn upgrade_preserves_custom_content_with_legacy_names() {
     let site = TestSite::new();
     let path = site.dir.join("db");
     let c = rusqlite::Connection::open(&path).unwrap();
-    c.execute_batch("DROP TABLE categories; PRAGMA user_version=3;
+    c.execute_batch("DROP TABLE categories; DROP TABLE guestbook_messages; PRAGMA user_version=3;
         UPDATE about_page SET live=json_set(live,'$.title','关于山外手记'),
             draft=json_set(draft,'$.title','作者介绍'),version=2;
         INSERT INTO posts(id,draft,live,draft_summary,live_summary,updated_at,published_at)
@@ -848,6 +1019,8 @@ async fn photo_bookmarks_and_missing_pages_have_the_right_http_status() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(get("/admin/categories").await.status(), StatusCode::OK);
+    assert_eq!(get("/guestbook").await.status(), StatusCode::OK);
+    assert_eq!(get("/admin/guestbook").await.status(), StatusCode::OK);
     let empty = value(get("/api/posts?includeFeatured=true").await).await;
     assert_eq!(empty["posts"], json!([]));
     assert!(empty["featured"].is_null());

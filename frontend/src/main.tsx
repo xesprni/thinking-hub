@@ -27,6 +27,8 @@ const AdminList = lazy(() =>
   import("./pages/admin/List").then((m) => ({ default: m.AdminList })),
 )
 const CategoryManager = lazy(() => import("./pages/admin/Categories"))
+const Guestbook = lazy(() => import("./pages/Guestbook"))
+const GuestbookManager = lazy(() => import("./pages/admin/Guestbook"))
 const Workspace = lazy(() => import("./editor/Workspace"))
 
 const router = createBrowserRouter([
@@ -35,6 +37,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Home /> },
       { path: paths.archive, element: <ArchivePage /> },
+      { path: paths.guestbook, element: <Guestbook /> },
       { path: paths.about, element: <AboutPage /> },
       { path: "/posts/:id", element: <ReadingPage /> },
       {
@@ -45,6 +48,7 @@ const router = createBrowserRouter([
           { path: paths.adminSetup, element: <Setup /> },
           { path: paths.adminAbout, element: <Workspace about /> },
           { path: paths.adminCategories, element: <CategoryManager /> },
+          { path: paths.adminGuestbook, element: <GuestbookManager /> },
           { path: "write/:id", element: <Workspace /> },
         ],
       },

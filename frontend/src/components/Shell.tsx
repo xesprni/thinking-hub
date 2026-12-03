@@ -11,6 +11,7 @@ const SearchDialog = lazy(() =>
 const navigation = [
   [paths.home, "首页"],
   [paths.archive, "文章归档"],
+  [paths.guestbook, "留言板"],
   [paths.about, "关于"],
 ]
 export function Shell() {
@@ -80,6 +81,7 @@ export function Shell() {
           </span>
           <div>
             <Link to={paths.archive}>文章归档</Link>
+            <Link to={paths.guestbook}>留言板</Link>
             <Link to={paths.about}>关于本站</Link>
           </div>
         </div>

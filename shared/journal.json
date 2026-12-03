@@ -81,6 +81,8 @@
     "maxPageSize": 30,
     "searchChars": 120,
     "categoryChars": 40,
+    "guestNameChars": 24,
+    "guestMessageChars": 500,
     "chartPoints": 40,
     "chartLabelChars": 80
   }

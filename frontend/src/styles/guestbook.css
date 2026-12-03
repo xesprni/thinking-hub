@@ -1,0 +1,100 @@
+.guestbook-page {
+  max-width: 64rem;
+}
+.guestbook-layout {
+  display: grid;
+  grid-template-columns: minmax(16rem, 0.8fr) minmax(0, 1.25fr);
+  align-items: start;
+  gap: clamp(1.75rem, 5vw, 4.5rem);
+}
+.guestbook-form {
+  display: grid;
+  gap: 1.1rem;
+  padding: clamp(1.15rem, 2.3vw, 1.8rem);
+  border-top: 2px solid var(--pine);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--hero);
+}
+.guestbook-form h2,
+.guestbook-entries h2 {
+  font: 680 1.55rem/1.4 var(--serif);
+}
+.guestbook-form textarea {
+  field-sizing: fixed;
+  resize: vertical;
+  min-height: 7rem;
+}
+.guestbook-submit,
+.guestbook-byline,
+.guestbook-entries > header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.85rem;
+}
+.guestbook-submit {
+  align-items: center;
+  color: var(--pine);
+  font-size: 0.88rem;
+}
+.guestbook-entries > header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 0.85rem;
+}
+.guestbook-messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.guestbook-messages li {
+  padding-block: 1.15rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.guestbook-byline strong {
+  font-size: 0.95rem;
+  color: var(--pine);
+}
+.guestbook-byline time {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--subtle);
+}
+.guestbook-byline button {
+  margin-inline-start: auto;
+}
+.guestbook-messages li > p,
+.guestbook-quote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.guestbook-messages li > p {
+  margin-top: 0.45rem;
+}
+.guestbook-note {
+  padding-block: 1.25rem;
+  color: var(--muted);
+}
+.guestbook-manager {
+  max-width: 48rem;
+}
+.guestbook-manager .back-link {
+  margin-bottom: 1rem;
+}
+.guestbook-feedback:not(:empty) {
+  margin-bottom: 1rem;
+  color: var(--pine);
+}
+.guestbook-quote {
+  max-height: 9rem;
+  overflow: auto;
+  padding-inline-start: 0.85rem;
+  border-inline-start: 2px solid var(--line-strong);
+}
+@media (max-width: 44rem) {
+  .guestbook-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

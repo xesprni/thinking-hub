@@ -1,7 +1,7 @@
 use crate::{
     AppState, about, auth, categories,
     config::{JOURNAL, security},
-    media, posts,
+    guestbook, media, posts,
 };
 use axum::{
     Extension,
@@ -14,9 +14,10 @@ use axum::{
     http::{HeaderValue, header},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tower_http::services::ServeDir;
 use uuid::Uuid;
 async fn headers(State(s): State<AppState>, req: Request, next: Next) -> Response {
@@ -124,9 +125,21 @@ async fn post_page(
 }
 
 pub(crate) fn app(state: AppState, dist: &Path) -> Router {
-    // 写接口共享鉴权中间件。先校验来源和会话，再读取或解码正文与图片。
+    let author_origins: Arc<[String]> = Arc::from([state.origin.to_string()]);
+    let mut guestbook_origins = author_origins.to_vec();
+    // 本机开发入口也可以使用回环 IP。通行密钥继续绑定配置的唯一来源。
+    if !state.secure
+        && let Some(port) = state.origin.strip_prefix("http://localhost")
+    {
+        guestbook_origins.extend([
+            format!("http://127.0.0.1{port}"),
+            format!("http://[::1]{port}"),
+        ]);
+    }
+    // 后台写接口先校验来源和会话，再读取或解码正文与图片。
     let editor = Router::new()
         .route("/about", get(about::draft).put(about::save))
+        .route("/guestbook/{id}", delete(guestbook::remove))
         .route(
             "/categories",
             get(categories::admin).post(categories::create),
@@ -170,7 +183,7 @@ pub(crate) fn app(state: AppState, dist: &Path) -> Router {
             post(auth::login_verify).layer(DefaultBodyLimit::max(security::CREDENTIAL_BYTES)),
         )
         .layer(middleware::from_fn_with_state(
-            state.clone(),
+            author_origins,
             auth::require_origin,
         ));
     let template = Extension(dist.join("index.html"));
@@ -178,6 +191,16 @@ pub(crate) fn app(state: AppState, dist: &Path) -> Router {
     Router::new()
         .route("/api/about", get(about::public))
         .route("/api/categories", get(categories::public))
+        .route(
+            "/api/guestbook",
+            get(guestbook::list)
+                .post(guestbook::create)
+                .layer(DefaultBodyLimit::max(guestbook::REQUEST_BYTES))
+                .layer(middleware::from_fn_with_state(
+                    Arc::<[String]>::from(guestbook_origins),
+                    auth::require_origin,
+                )),
+        )
         .route("/api/posts", get(posts::public_list))
         .route("/api/posts/{id}", get(posts::public_post))
         .nest("/api/admin", admin)
@@ -185,6 +208,7 @@ pub(crate) fn app(state: AppState, dist: &Path) -> Router {
         .route("/", index.clone())
         .route("/index.html", index.clone())
         .route("/archive", index.clone())
+        .route("/guestbook", index.clone())
         .route("/about", index.clone())
         .route(
             "/images/credits.txt",
@@ -194,6 +218,7 @@ pub(crate) fn app(state: AppState, dist: &Path) -> Router {
         .route("/admin", index.clone())
         .route("/admin/about", index.clone())
         .route("/admin/categories", index.clone())
+        .route("/admin/guestbook", index.clone())
         .route(crate::config::paths::SETUP_PAGE, index.clone())
         .route("/admin/write/{id}", index)
         .fallback_service(

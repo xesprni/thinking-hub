@@ -3,9 +3,11 @@ mod auth;
 mod categories;
 mod config;
 mod content;
+mod guestbook;
 mod http;
 mod media;
 mod posts;
+mod rate_limit;
 mod storage;
 
 use axum::{
@@ -18,7 +20,7 @@ use serde_json::json;
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Semaphore;
@@ -31,6 +33,7 @@ struct AppState {
     secure: bool,
     media: PathBuf,
     image_slots: Arc<Semaphore>,
+    guestbook_attempts: Arc<Mutex<rate_limit::Attempts>>,
 }
 
 #[derive(Debug)]
@@ -111,6 +114,7 @@ async fn main() -> anyhow::Result<()> {
         origin: Arc::new(cfg.origin.clone()),
         secure: cfg.secure,
         image_slots: Arc::new(Semaphore::new(photos::PARALLEL_JOBS)),
+        guestbook_attempts: Default::default(),
     };
     println!("{}  {}", JOURNAL.site.title, cfg.origin);
     axum::serve(

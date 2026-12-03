@@ -4,6 +4,8 @@ import {
   BookOpen,
   CalendarDays,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   Layers,
   SearchX,
@@ -64,6 +66,40 @@ export function Failure({
         </Button>
       )}
     </div>
+  )
+}
+export function Pager({
+  page,
+  pages,
+  label,
+  onChange,
+}: {
+  page: number
+  pages: number
+  label: string
+  onChange: (page: number) => void
+}) {
+  if (pages <= 1) return null
+  return (
+    <nav className="pager" aria-label={label}>
+      <Button
+        variant="outline"
+        disabled={page === 1}
+        onClick={() => onChange(page - 1)}
+      >
+        <ChevronLeft /> 上一页
+      </Button>
+      <span>
+        {page} / {pages}
+      </span>
+      <Button
+        variant="outline"
+        disabled={page === pages}
+        onClick={() => onChange(page + 1)}
+      >
+        下一页 <ChevronRight />
+      </Button>
+    </nav>
   )
 }
 export function Category({ value }: { value: string }) {

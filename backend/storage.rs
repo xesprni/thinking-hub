@@ -75,7 +75,7 @@ impl Db {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         anyhow::ensure!(
-            (0..=4).contains(&version),
+            (0..=5).contains(&version),
             "Unsupported database version {version}"
         );
         if version == 0 {
@@ -115,6 +115,18 @@ impl Db {
             }
             crate::categories::initialize(&tx)?;
             tx.pragma_update(None, "user_version", 4)?;
+        }
+        if version < 5 {
+            tx.execute_batch(
+                "CREATE TABLE guestbook_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    request_id TEXT NOT NULL UNIQUE,
+                    nickname TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );",
+            )?;
+            tx.pragma_update(None, "user_version", 5)?;
         }
         tx.commit()?;
         db.0.idle.lock().unwrap().push(conn);
