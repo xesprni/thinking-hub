@@ -7,6 +7,7 @@ mod guestbook;
 mod http;
 mod media;
 mod posts;
+mod public_pages;
 mod rate_limit;
 mod storage;
 

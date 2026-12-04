@@ -37,13 +37,23 @@ pub struct Browse {
     include_featured: Option<bool>,
 }
 
+impl Browse {
+    pub(crate) fn home() -> Self {
+        Self {
+            limit: Some(JOURNAL.limits.home_count),
+            include_featured: Some(true),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct Page {
-    posts: Vec<Value>,
+    pub(crate) posts: Vec<Value>,
     total: i64,
     page: i64,
     pages: i64,
-    featured: Option<Value>,
+    pub(crate) featured: Option<Value>,
 }
 
 pub fn browse(conn: &mut Connection, input: Browse) -> ApiResult<Page> {
@@ -106,7 +116,7 @@ pub struct Detail {
     published_at: Option<i64>,
     minutes: i64,
     featured: bool,
-    article: Box<RawValue>,
+    pub(crate) article: Box<RawValue>,
     #[serde(flatten)]
     author: Option<AuthorMetadata>,
 }

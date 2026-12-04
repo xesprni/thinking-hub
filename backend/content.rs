@@ -7,6 +7,8 @@ use serde_json::{Map, Value, json};
 use url::Url;
 use uuid::Uuid;
 
+pub(crate) mod html;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Article {
@@ -53,7 +55,7 @@ pub fn local_image(src: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn valid_link(href: &str) -> bool {
+pub(crate) fn valid_link(href: &str) -> bool {
     href.len() <= document::MAX_HREF
         && !href.chars().any(|ch| ch.is_control() || ch.is_whitespace())
         && Url::parse(href).is_ok_and(|url| {

@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { Link } from "react-router"
+import { Link, useLocation } from "react-router"
 import {
   BookOpen,
   CalendarDays,
@@ -15,10 +15,20 @@ import { dateLabel, defaults, paths, photoInfo, site } from "@/lib/site"
 import { useCategories } from "@/lib/categories"
 import type { Summary } from "@/lib/api"
 
-export function useTitle(title = "") {
+export function useTitle(title = "", description = site.description) {
+  const { pathname } = useLocation()
   useEffect(() => {
     document.title = title ? `${title} · ${site.title}` : site.title
-  }, [title])
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="description"]')
+    if (!meta) return
+    if (description) {
+      meta.content = description
+      return
+    }
+    const paragraph = Array.from(document.querySelectorAll<HTMLParagraphElement>(".prose p"))
+      .find((p) => p.textContent?.trim())
+    meta.content = Array.from(paragraph?.innerText.trim() || title).slice(0, 160).join("")
+  }, [title, description, pathname])
 }
 export function Brand() {
   return (

@@ -24,6 +24,7 @@ pub struct Limits {
     pub excerpt_chars: usize,
     pub image_bytes: usize,
     pub characters_per_minute: usize,
+    pub home_count: i64,
     pub page_size: i64,
     pub max_page_size: i64,
     pub search_chars: usize,

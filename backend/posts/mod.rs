@@ -1,5 +1,5 @@
 mod commands;
-mod queries;
+pub(crate) mod queries;
 
 use crate::{ApiResult, AppState};
 use axum::{

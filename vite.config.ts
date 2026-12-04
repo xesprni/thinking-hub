@@ -7,24 +7,26 @@ import tailwindcss from "@tailwindcss/vite"
 
 const local = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const apiOrigin = `http://${dev.host}:${dev.apiPort}`
-function staticAssets(): Plugin {
+function devPageHead(): Plugin {
   return {
-    name: "journal-static-assets",
+    name: "journal-dev-page-head",
+    apply: "serve",
     transformIndexHtml(html) {
       const escape = (s: string) =>
         s
           .replaceAll("&", "&amp;")
           .replaceAll("<", "&lt;")
           .replaceAll('"', "&quot;")
-      return html
-        .replace("__SITE_TITLE__", escape(journal.site.title))
-        .replace("__SITE_DESCRIPTION__", escape(journal.site.description))
+      return html.replace(
+        "<!--journal-head-->",
+        () => `<title>${escape(journal.site.title)}</title><meta name="description" content="${escape(journal.site.description)}">`,
+      )
     },
   }
 }
 export default defineConfig({
   root: "frontend",
-  plugins: [react(), tailwindcss(), staticAssets()],
+  plugins: [react(), tailwindcss(), devPageHead()],
   resolve: {
     alias: { "@shared": local("./shared"), "@": local("./frontend/src") },
   },
@@ -54,6 +56,8 @@ export default defineConfig({
       "/api": { target: apiOrigin, changeOrigin: false },
       "/media": apiOrigin,
       "/images/credits.txt": apiOrigin,
+      "/robots.txt": apiOrigin,
+      "/sitemap.xml": apiOrigin,
     },
   },
 })

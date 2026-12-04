@@ -62,6 +62,7 @@ npm start
 | --- | --- |
 | `BLOG_BIND` | Rust 监听地址，默认 `127.0.0.1:3000` |
 | `BLOG_ORIGIN` | 浏览器访问的完整来源，例如 `https://blog.example.com` |
+| `BLOG_GOOGLE_SITE_VERIFICATION` | 可选。填入 Google Search Console 验证标签中的 `content` 值，重启后即可验证网址前缀资源 |
 | `BLOG_DATA_DIR` | 持久化目录，默认 `data/`，保存数据库和上传的图片。公网域名首次绑定前也在此生成专属设置链接 |
 | `BLOG_SETUP_CLIENT_IP` | 可直接在 `/admin` 完成首次绑定的作者设备出口 IP。仅在尚未绑定时使用 |
 | `BLOG_SETUP_PROXY_IP` | 可选。填写应用在 TCP 连接上看到的受信反向代理 IP。该代理须覆盖 `X-Forwarded-For` 或在末尾追加它实际连接的客户端 IP |
@@ -73,6 +74,8 @@ npm start
 ```sh
 BLOG_ORIGIN=https://blog.example.com BLOG_DATA_DIR=/srv/thinkinghub/data ./target/release/thinkinghub
 ```
+
+首页的文章链接和已发布文章的正文会直接出现在 HTML 中。`/sitemap.xml` 随文章发布和撤回自动更新，`/robots.txt` 使用 `BLOG_ORIGIN` 指向这份地图。部署后可在 Google Search Console 验证域名或网址前缀，并提交站点地图。
 
 首次绑定前先确定正式域名。设置 `BLOG_SETUP_CLIENT_IP` 后，作者从该出口打开站点的 `/admin`，点击「在本机创建通行密钥」即可绑定。经过反向代理时同时设置 `BLOG_SETUP_PROXY_IP`，并确保应用能从 TCP 连接区分该代理与其他来访者。绑定成功后，作者可以从任何网络使用通行密钥登录。
 

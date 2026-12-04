@@ -60,7 +60,7 @@ impl TestSite {
         // 使用隔离的模板和数据库，测试无需预先构建前端，也不会触碰用户草稿。
         std::fs::write(
             dir.join("index.html"),
-            "<meta name='journal-style-nonce' content='__JOURNAL_NONCE__'>",
+            include_str!("../frontend/index.html"),
         )
         .unwrap();
         http::app(app, dir)
@@ -177,6 +177,16 @@ async fn value(res: Response) -> Value {
         res.status()
     );
     serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+
+async fn text(res: Response) -> String {
+    String::from_utf8(
+        to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -474,9 +484,10 @@ async fn draft_publish_conflict_withdraw_and_delete() {
     let id = first["id"].as_str().unwrap();
     let admin = format!("/api/admin/posts/{id}");
     let public = format!("/api/posts/{id}");
+    let page = format!("/posts/{id}");
     let mut article = first["article"].clone();
     article["title"] = json!("第一版");
-    article["body"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"第一段"}]}]});
+    article["body"] = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"第一段 <示例> & 结尾","marks":[{"type":"bold"}]}]}]});
     let save = |v: i64, p: bool, a: &Value| json!({"version":v,"publish":p,"article":a});
     let receipt = value(
         site.json(Method::PUT, &admin, save(1, false, &article), auth)
@@ -485,6 +496,10 @@ async fn draft_publish_conflict_withdraw_and_delete() {
     .await;
     assert_eq!(receipt["version"], 2);
     assert!(receipt.get("article").is_none());
+    let get = |path| site.json(Method::GET, path, Value::Null, None);
+    assert!(!text(get("/sitemap.xml").await).await.contains(id));
+    assert!(!text(get("/").await).await.contains(id));
+    assert_eq!(get(&page).await.status(), StatusCode::NOT_FOUND);
     assert_eq!(
         site.json(Method::GET, &public, Value::Null, None)
             .await
@@ -511,6 +526,40 @@ async fn draft_publish_conflict_withdraw_and_delete() {
     let live = value(site.json(Method::GET, &public, Value::Null, None).await).await;
     assert_eq!(live["article"]["title"], "第一版");
     assert!(live.get("version").is_none());
+    let response = get(&page).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::LINK],
+        format!("<{TEST_ORIGIN}{page}>; rel=\"canonical\"")
+    );
+    assert!(!response.headers().contains_key("x-robots-tag"));
+    let html = text(response).await;
+    assert!(html.contains("<title>第一版 · ThinkingHub</title>"));
+    assert!(html.contains("<h1>第一版</h1>"));
+    assert!(html.contains("<strong>第一段 &lt;示例&gt; &amp; 结尾</strong>"));
+    assert!(html.contains("name=\"description\" content=\"第一段 &lt;示例&gt; &amp; 结尾\""));
+    assert!(html.contains(&format!("data-url=\"{public}\"")));
+    assert!(!html.contains("草稿第二版"));
+    assert!(!html.contains("<示例>"));
+    let home = text(get("/").await).await;
+    assert_eq!(home.matches(&format!("href=\"{page}\"")).count(), 1);
+    assert!(!home.contains("草稿第二版"));
+    let sitemap = get("/sitemap.xml").await;
+    assert_eq!(
+        sitemap.headers()[header::CONTENT_TYPE],
+        "application/xml; charset=utf-8"
+    );
+    let xml = text(sitemap).await;
+    assert!(xml.contains(&format!("<loc>{TEST_ORIGIN}/</loc>")));
+    assert!(xml.contains(&format!("<loc>{TEST_ORIGIN}{page}</loc>")));
+    assert!(!xml.contains("/api/") && !xml.contains("/admin"));
+    let robots = get("/robots.txt").await;
+    assert_eq!(robots.status(), StatusCode::OK);
+    assert!(
+        text(robots)
+            .await
+            .contains(&format!("Sitemap: {TEST_ORIGIN}/sitemap.xml"))
+    );
     let drafts = value(
         site.json(Method::GET, "/api/admin/posts", Value::Null, auth)
             .await,
@@ -563,6 +612,9 @@ async fn draft_publish_conflict_withdraw_and_delete() {
         StatusCode::NOT_FOUND
     );
     let draft = value(site.json(Method::GET, &admin, Value::Null, auth).await).await;
+    assert_eq!(get(&page).await.status(), StatusCode::NOT_FOUND);
+    assert!(!text(get("/").await).await.contains(id));
+    assert!(!text(get("/sitemap.xml").await).await.contains(id));
     assert_eq!(draft["article"]["title"], "草稿第二版");
     assert_eq!(draft["featured"], false);
     assert_eq!(
@@ -657,6 +709,13 @@ async fn post_detail_preserves_stored_json_and_rejects_invalid_snapshots() {
         value(get().await).await,
         json!({"id":"legacy","publishedAt":10,"featured":false,"minutes":1,"article":expected})
     );
+    let page = site
+        .json(Method::GET, "/posts/legacy", Value::Null, None)
+        .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = text(page).await;
+    assert!(html.contains("<h1>带&quot;引号&quot;的旧手记</h1>"));
+    assert!(html.contains("<p>第一行\n第二行</p>"));
     db.execute("UPDATE posts SET live='{' WHERE id='legacy'", [])
         .unwrap();
     assert_eq!(get().await.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -817,8 +876,7 @@ async fn reader_shell_nonce_is_unique_and_matches_policy() {
         .split('\'')
         .next()
         .unwrap();
-    let html =
-        String::from_utf8(to_bytes(first.into_body(), 1024).await.unwrap().to_vec()).unwrap();
+    let html = text(first).await;
     assert!(html.contains(nonce));
     assert!(policy.contains("script-src 'self'"));
     assert_ne!(fetch().await.headers()["content-security-policy"], policy);

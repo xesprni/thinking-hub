@@ -21,7 +21,7 @@ export function ReadingPage() {
     revision,
   )
   const missing = error instanceof ApiError && error.status === 404
-  useTitle(missing ? "手记未找到" : (data?.article.title ?? "阅读手记"))
+  useTitle(missing ? "手记未找到" : (data?.article.title ?? "阅读手记"), data?.article.excerpt)
   if (missing)
     return (
       <section className="wrap document-page page-head">

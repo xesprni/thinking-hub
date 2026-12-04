@@ -1,12 +1,12 @@
 use crate::{
     AppState, about, auth, categories,
     config::{JOURNAL, security},
-    guestbook, media, posts,
+    guestbook, media, posts, public_pages,
 };
 use axum::{
     Extension,
     http::{HeaderName, StatusCode, Uri},
-    response::{Html, IntoResponse, Redirect},
+    response::{IntoResponse, Redirect},
 };
 use axum::{
     Router,
@@ -19,7 +19,6 @@ use axum::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower_http::services::ServeDir;
-use uuid::Uuid;
 async fn headers(State(s): State<AppState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let private = path.starts_with("/api/admin") || path.starts_with("/admin");
@@ -68,23 +67,8 @@ async fn headers(State(s): State<AppState>, req: Request, next: Next) -> Respons
     response
 }
 
-// 每份 HTML 都分配独立的样式 nonce，允许组件库管理弹窗滚动，同时保留严格的脚本策略。
 async fn entry(Extension(index): Extension<PathBuf>) -> Response {
-    page(&index, StatusCode::OK).await
-}
-
-async fn page(index: &Path, status: StatusCode) -> Response {
-    let Ok(template) = tokio::fs::read_to_string(index).await else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "尚未构建前端，请运行 npm run build。",
-        )
-            .into_response();
-    };
-    let nonce = Uuid::new_v4().simple().to_string();
-    let html = template.replace(security::NONCE_MARKER, &nonce);
-    let policy = format!("{}; style-src-elem 'self' 'nonce-{nonce}'", security::CSP);
-    (status, [("content-security-policy", policy)], Html(html)).into_response()
+    public_pages::shell(&index, StatusCode::OK).await
 }
 
 async fn missing_page(uri: Uri, index: Extension<PathBuf>) -> Response {
@@ -100,28 +84,7 @@ async fn missing_page(uri: Uri, index: Extension<PathBuf>) -> Response {
     {
         return StatusCode::NOT_FOUND.into_response();
     }
-    page(&index, StatusCode::NOT_FOUND).await
-}
-
-async fn post_page(
-    State(s): State<AppState>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    index: Extension<PathBuf>,
-) -> Response {
-    let exists =
-        s.db.run(move |c| {
-            Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM posts WHERE id=?1 AND live IS NOT NULL)",
-                [id],
-                |r| r.get::<_, bool>(0),
-            )?)
-        })
-        .await;
-    match exists {
-        Ok(true) => entry(index).await,
-        Ok(false) => page(&index, StatusCode::NOT_FOUND).await,
-        Err(error) => error.into_response(),
-    }
+    public_pages::shell(&index, StatusCode::NOT_FOUND).await
 }
 
 pub(crate) fn app(state: AppState, dist: &Path) -> Router {
@@ -205,8 +168,10 @@ pub(crate) fn app(state: AppState, dist: &Path) -> Router {
         .route("/api/posts/{id}", get(posts::public_post))
         .nest("/api/admin", admin)
         .nest_service("/media", ServeDir::new(&state.media))
-        .route("/", index.clone())
-        .route("/index.html", index.clone())
+        .route("/", get(public_pages::home).layer(template.clone()))
+        .route("/index.html", get(|| async { Redirect::permanent("/") }))
+        .route("/robots.txt", get(public_pages::robots))
+        .route("/sitemap.xml", get(public_pages::sitemap))
         .route("/archive", index.clone())
         .route("/guestbook", index.clone())
         .route("/about", index.clone())
@@ -214,7 +179,10 @@ pub(crate) fn app(state: AppState, dist: &Path) -> Router {
             "/images/credits.txt",
             get(|| async { Redirect::permanent("/about#photo-credits") }),
         )
-        .route("/posts/{id}", get(post_page).layer(template.clone()))
+        .route(
+            "/posts/{id}",
+            get(public_pages::post).layer(template.clone()),
+        )
         .route("/admin", index.clone())
         .route("/admin/about", index.clone())
         .route("/admin/categories", index.clone())

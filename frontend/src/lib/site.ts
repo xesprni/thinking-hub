@@ -2,7 +2,7 @@ import journal from "@shared/journal.json"
 
 export const { site, covers, defaults, limits } = journal
 export const view = {
-  homeCount: 3,
+  homeCount: limits.homeCount,
   searchCount: 6,
   searchDelay: 180,
   saveDelay: 1100,

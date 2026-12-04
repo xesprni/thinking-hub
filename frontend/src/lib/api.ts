@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { JSONContent } from "@tiptap/react"
 import { endpoints, limits } from "./site"
 
@@ -93,11 +93,24 @@ export async function uploadPhoto(file: File) {
 type Resource<T> = { data?: T; error?: Error }
 export function useResource<T>(url: string | null, revision = 0): Resource<T> {
   const key = `${url}:${revision}`
-  const [result, setResult] = useState<Resource<T> & { key: string }>({
-    key: "",
+  const [result, setResult] = useState<Resource<T> & { key: string }>(() => {
+    const initial = document.getElementById("journal-data")
+    if (url && initial instanceof HTMLTemplateElement && initial.dataset.url === url) {
+      try {
+        return { key, data: JSON.parse(initial.content.textContent ?? "") as T }
+      } catch {
+        // 模板和前端来自不同部署版本时，仍可通过接口加载。
+      }
+    }
+    return { key: "" }
   })
+  const initialKey = useRef(result.key)
   useEffect(() => {
     if (!url) return
+    if (initialKey.current === key) {
+      initialKey.current = ""
+      return
+    }
     // 切换搜索词或路由时取消旧请求，慢响应不会覆盖新页面。
     const controller = new AbortController()
     request<T>(url, { signal: controller.signal }).then(
